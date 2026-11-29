@@ -57,6 +57,22 @@ defmodule Bonfire.Files.ApIconUrlTest do
              ])
   end
 
+  # some servers send sizes as strings, or not as numbers at all: the largest is still picked where it can be told, and nothing raises
+  test "a list of Images with sizes as strings picks the largest" do
+    assert @big ==
+             Media.extract_ap_icon_url([
+               %{"type" => "Image", "url" => @small, "width" => "10", "height" => "10"},
+               %{"type" => "Image", "url" => @big, "width" => "100", "height" => "100"}
+             ])
+  end
+
+  test "a list of Images with sizes that aren't numbers still gives one of them" do
+    assert Media.extract_ap_icon_url([
+             %{"type" => "Image", "url" => @small, "width" => "auto", "height" => %{}},
+             %{"type" => "Image", "url" => @big, "width" => 100, "height" => 100}
+           ]) == @big
+  end
+
   test "nothing usable gives nil" do
     assert nil == Media.extract_ap_icon_url(nil)
     assert nil == Media.extract_ap_icon_url(%{})

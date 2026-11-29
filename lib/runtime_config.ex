@@ -32,6 +32,7 @@ defmodule Bonfire.Files.RuntimeConfig do
     # an example s3 compatible service: https://www.scaleway.com/en/pricing/?tags=storage
     # The default is local storage.
 
+    # TODO: let admins set the S3 credentials in instance Settings, stored encrypted with `Bonfire.Common.Vault`, with these env vars as fallback; and let users bring their own storage (a bucket and keys in their own Settings)
     bucket = System.get_env("UPLOADS_S3_BUCKET")
     access_key_id = Bonfire.Common.EnvSecrets.env_or_file("UPLOADS_S3_ACCESS_KEY_ID")
     secret_access_key = Bonfire.Common.EnvSecrets.env_or_file("UPLOADS_S3_SECRET_ACCESS_KEY")

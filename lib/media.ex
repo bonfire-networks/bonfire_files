@@ -569,7 +569,9 @@ defmodule Bonfire.Files.Media do
   def extract_ap_icon_url(url) when is_binary(url), do: url
   def extract_ap_icon_url(_), do: nil
 
-  defp ap_image_area(%{} = icon), do: (icon["width"] || 0) * (icon["height"] || 0)
+  # some servers send the sizes as strings, or not as numbers at all (which count as 0)
+  defp ap_image_area(%{} = icon),
+    do: Types.maybe_to_integer(icon["width"], 0) * Types.maybe_to_integer(icon["height"], 0)
   defp ap_image_area(_url), do: 0
 
   def unwrap(list) when is_list(list) do
