@@ -572,6 +572,7 @@ defmodule Bonfire.Files.Media do
   # some servers send the sizes as strings, or not as numbers at all (which count as 0)
   defp ap_image_area(%{} = icon),
     do: Types.maybe_to_integer(icon["width"], 0) * Types.maybe_to_integer(icon["height"], 0)
+
   defp ap_image_area(_url), do: 0
 
   def unwrap(list) when is_list(list) do
