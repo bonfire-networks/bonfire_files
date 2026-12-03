@@ -333,10 +333,10 @@ defmodule Bonfire.Files.LocationMetadataTest do
   defp split_mp4(mp4), do: split_mp4(mp4, 0)
 
   defp split_mp4(mp4, pos) do
-    <<_::binary-size(pos), size::32, type::binary-4, _::binary>> = mp4
+    <<_::binary-size(^pos), size::32, type::binary-4, _::binary>> = mp4
 
     if type == "moov" do
-      <<head::binary-size(pos), moov::binary-size(size), rest::binary>> = mp4
+      <<head::binary-size(^pos), moov::binary-size(^size), rest::binary>> = mp4
       {head, moov, rest}
     else
       split_mp4(mp4, pos + size)

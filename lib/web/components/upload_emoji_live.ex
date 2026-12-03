@@ -47,7 +47,9 @@ defmodule Bonfire.Files.Web.UploadEmojiLive do
     scope = e(assigns(socket), :scope, nil)
     metadata = EmojiUploader.prepare_meta(label, shortcode)
 
-    with {:ok, emoji} = Bonfire.Data.Social.Emoji.changeset(%{}) |> repo().insert(),
+    with emoji_module when not is_nil(emoji_module) <-
+           maybe_module(Bonfire.Data.Social.Emoji),
+         {:ok, emoji} = emoji_module.changeset(%{}) |> repo().insert(),
          [media] <-
            live_upload_files(
              EmojiUploader,

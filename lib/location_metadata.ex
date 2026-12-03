@@ -394,13 +394,13 @@ defmodule Bonfire.Files.LocationMetadata do
 
   defp classify(fd, chunk, pos, offset) do
     case chunk do
-      <<_::binary-size(pos), key::binary-size(11), _::binary>> when key in @xmp_keys ->
+      <<_::binary-size(^pos), key::binary-size(11), _::binary>> when key in @xmp_keys ->
         "#{key} at byte #{offset + pos}"
 
-      <<_::binary-size(pos), key::binary-size(12), _::binary>> when key in @xmp_keys ->
+      <<_::binary-size(^pos), key::binary-size(12), _::binary>> when key in @xmp_keys ->
         "#{key} at byte #{offset + pos}"
 
-      <<_::binary-size(pos), header::binary-size(4), _::binary>> when header in @tiff_headers ->
+      <<_::binary-size(^pos), header::binary-size(4), _::binary>> when header in @tiff_headers ->
         if exif_gps?(fd, offset + pos), do: "EXIF GPS at byte #{offset + pos}"
 
       _ ->

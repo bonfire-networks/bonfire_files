@@ -98,12 +98,16 @@ defmodule Bonfire.Files.EmojiUploader do
 
   def add_emoji(user, file, label, shortcode) do
     metadata = prepare_meta(label, shortcode)
-    {:ok, emoji} = Bonfire.Data.Social.Emoji.changeset(%{}) |> repo().insert()
 
-    {:ok, upload} =
-      Bonfire.Files.upload(__MODULE__, {user, emoji}, file, %{metadata: metadata})
+    with emoji_module when not is_nil(emoji_module) <-
+           Bonfire.Common.Extend.maybe_module(Bonfire.Data.Social.Emoji) do
+      {:ok, emoji} = emoji_module.changeset(%{}) |> repo().insert()
 
-    media_put_setting(upload, metadata, current_user: user)
+      {:ok, upload} =
+        Bonfire.Files.upload(__MODULE__, {user, emoji}, file, %{metadata: metadata})
+
+      media_put_setting(upload, metadata, current_user: user)
+    end
   end
 
   def prepare_meta(label, shortcode) do

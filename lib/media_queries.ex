@@ -4,6 +4,40 @@ defmodule Bonfire.Files.Media.Queries do
 
   alias Bonfire.Files.Media
 
+  @doc """
+  Each copy of a remote media but the earliest of its AP id (`metadata.json_ld.id`), as `%{id: id, ap_id: ap_id}`: a window over the media that hold one, rather than a lookup of the others for each. Used by the data migration that removes the duplicates.
+  """
+  def duplicate_remote_copies do
+    numbered =
+      from(m in Media,
+        where: not is_nil(fragment("?->'json_ld'->>'id'", m.metadata)),
+        select: %{
+          id: m.id,
+          ap_id: fragment("?->'json_ld'->>'id'", m.metadata),
+          copy:
+            fragment(
+              "row_number() OVER (PARTITION BY ?->'json_ld'->>'id' ORDER BY ?)",
+              m.metadata,
+              m.id
+            )
+        }
+      )
+
+    from(c in subquery(numbered), where: c.copy > 1, select: %{id: c.id, ap_id: c.ap_id})
+  end
+
+  @doc """
+  The id of the earliest media (the lowest id) that holds the given AP id in `metadata.json_ld.id`, as a query for the caller to run with its repo.
+  """
+  def earliest_id_by_ap_id(ap_id) do
+    from(m in Media,
+      where: fragment("?->'json_ld'->>'id'", m.metadata) == ^ap_id,
+      order_by: [asc: m.id],
+      limit: 1,
+      select: m.id
+    )
+  end
+
   def query(Media), do: from(c in Media, as: :content) |> filter(order: [desc: :id])
 
   def query(filters), do: query(Media, filters)

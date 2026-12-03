@@ -1068,6 +1068,10 @@ defmodule Bonfire.Files do
   # a file in a storage of ours (or a configured one, see `redir_url/2`, eg. an imported site's still on that site): its `/files/redir` URL, even while its `path` is elsewhere
   def inline_url(%Media{file: %Entrepot.Locator{}} = media), do: permanent_url(nil, media)
 
+  def inline_url(%Media{path: "http" <> _ = url}), do: url
+  def inline_url(%Media{} = media), do: permanent_url(nil, media)
+  def inline_url(_), do: nil
+
   @doc "Records that `media`'s file is in `storage` (a configured `/files/redir` storage, see `redir_url/2`) at the path an upload of its type gets (`data/uploads/<creator>/<dir>/<media id>.<ext>`), so its URL is that storage's, while its `path` stays where the file is now. Returns the updated `Media`, or it as it is when it already has a file, or an error when this instance doesn't take uploads of its type (so it can never be stored here)."
   def put_storage_locator(%Media{file: %Entrepot.Locator{}} = media, _storage), do: {:ok, media}
 
@@ -1150,10 +1154,6 @@ defmodule Bonfire.Files do
 
   def store_at(media, _source_path, _opts),
     do: error(media, "Only a media with a storage locator can be stored at it")
-
-  def inline_url(%Media{path: "http" <> _ = url}), do: url
-  def inline_url(%Media{} = media), do: permanent_url(nil, media)
-  def inline_url(_), do: nil
 
   # TODO: a `PrimaryMedia` mixin pointing at an object's main image (as `Bonfire.Geolocate.PrimaryGeolocation` does for its place), instead of a flag in each file's metadata and this split at render time
   def split_primary_image(files) when is_list(files) do
@@ -1568,11 +1568,6 @@ defmodule Bonfire.Files do
     )
   end
 
-  # An attachment's `url` is itself an AS2 `Link` object, so folding it in must not let its `"type" => "Link"` stand in for the attachment's own type — that would turn every `Document`/`Image` into a link and route it to the wrong uploader.
-  defp merge_attachment_url(attachment, %{} = url) do
-    Map.merge(url, attachment)
-  end
-
   def ap_receive_attachments(creator, primary_image?, url) when is_binary(url) do
     ap_receive_attachments(creator, primary_image?, %{"href" => url})
   end
@@ -1631,6 +1626,16 @@ defmodule Bonfire.Files do
 
   def ap_receive_attachments(_creator, _, nil) do
     nil
+  end
+
+  def ap_receive_attachments(_creator, _, attachment) do
+    error(attachment, "Dunno how to handle this")
+    nil
+  end
+
+  # An attachment's `url` is itself an AS2 `Link` object, so folding it in must not let its `"type" => "Link"` stand in for the attachment's own type — that would turn every `Document`/`Image` into a link and route it to the wrong uploader.
+  defp merge_attachment_url(attachment, %{} = url) do
+    Map.merge(url, attachment)
   end
 
   # the `media_type` of an incoming attachment: its `mediaType` when given; for a `Link` without one, `link` when it's named (a link preview), else the type its file's extension gives, else `remote` (eg. a Bluesky blob); otherwise its ActivityStreams type
@@ -1695,11 +1700,6 @@ defmodule Bonfire.Files do
     #  |> Enums.maybe_put(:width, attachment["width"])
     #  |> Enums.maybe_put(:height, attachment["height"])
     #  |> Enums.maybe_put(:blurhash, attachment["blurhash"])
-  end
-
-  def ap_receive_attachments(_creator, _, attachment) do
-    error(attachment, "Dunno how to handle this")
-    nil
   end
 
   @doc "Whether an AS2 attachment is a link, which FEP-8967 says to show as an attached link card rather than a file."

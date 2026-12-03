@@ -24,8 +24,11 @@ defmodule Bonfire.Files.Media do
   @behaviour Bonfire.Common.QueryModule
   @behaviour Bonfire.Common.ContextModule
   @behaviour Bonfire.Common.SchemaModule
+  @impl true
   def schema_module, do: __MODULE__
+  @impl true
   def context_module, do: __MODULE__
+  @impl true
   def query_module, do: Queries
 
   @behaviour Bonfire.Federate.ActivityPub.FederationModules
