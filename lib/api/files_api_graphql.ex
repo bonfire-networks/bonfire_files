@@ -182,10 +182,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
       |> repo().many()
       |> case do
         media_list when is_list(media_list) ->
-          Pagination.connection_paginate(
-            {:ok, %{edges: media_list}},
-            pagination_args
-          )
+          Pagination.connection_paginate(media_list, pagination_args)
 
         error ->
           error

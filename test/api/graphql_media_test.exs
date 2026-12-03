@@ -75,6 +75,42 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
       assert metadata_value(media["metadata"], "alt") == description
     end
 
+    test "medias connection pages a signed-in user's media" do
+      user = fake_user!()
+
+      upload = %Plug.Upload{
+        path: Path.expand("../fixtures/150.png", __DIR__),
+        filename: "graphql-paged.png",
+        content_type: "image/png"
+      }
+
+      {:ok, uploaded} =
+        Absinthe.run(@upload_media, Schema,
+          variables: %{"file" => "graphql-paged", "description" => "Paged media"},
+          context:
+            Schema.context(%{current_user: user})
+            |> Map.put(:__absinthe_plug__, %{uploads: %{"graphql-paged" => upload}})
+        )
+
+      refute uploaded[:errors]
+      media_id = get_in(uploaded, [:data, "upload_media", "id"])
+      assert is_binary(media_id), "control: the media was uploaded"
+
+      {:ok, result} =
+        Absinthe.run(~S|{ medias(first: 100) { edges { node { id } } } }|, Schema,
+          context: Schema.context(%{current_user: user})
+        )
+
+      refute result[:errors]
+
+      ids =
+        result
+        |> get_in([:data, "medias", "edges"])
+        |> Enum.map(& &1["node"]["id"])
+
+      assert media_id in ids
+    end
+
     @add_media_by_uri """
     mutation($uri: String!) {
       add_media_by_uri(input: {uri: $uri}) {
