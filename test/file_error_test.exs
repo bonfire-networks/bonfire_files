@@ -39,4 +39,18 @@ defmodule Bonfire.Files.Test.FileErrors do
       assert code == :file_type_not_allowed
     end
   end
+
+  describe "storage lookup" do
+    test "an unknown storage says which ones are available" do
+      # `ImageUploader` takes its storages as an `{m, f, a}` tuple, not a keyword list
+      error =
+        assert_raise RuntimeError, fn ->
+          ImageUploader.store(%Entrepot.Locator{id: "fake"}, :wrong, [])
+        end
+
+      assert error.message =~ "wrong not found"
+      assert error.message =~ ":cache"
+      assert error.message =~ ":store"
+    end
+  end
 end

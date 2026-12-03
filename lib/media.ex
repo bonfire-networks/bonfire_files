@@ -173,7 +173,7 @@ defmodule Bonfire.Files.Media do
       opts[:skip_boundary_check] == true -> true
       is_nil(user) -> false
       Types.uid(user) == media.creator_id -> true
-      true -> Bonfire.Me.Accounts.is_admin!(user) == true
+      true -> maybe_apply(Bonfire.Me.Accounts, :is_admin!, [user], fallback_return: false) == true
     end
   end
 
@@ -1619,9 +1619,11 @@ defmodule Bonfire.Files.Media do
   Falls back to a plain HTTP fetch when the AP path is unavailable — federation disabled, remote isn't an AP server, or the request errored before any HTTP call — otherwise unfurling regular web pages would be impossible on instances with federation off.
   """
   def ap_aware_fetch(url, opts \\ []) do
-    case Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_and_create_by_uri(
-           url,
-           opts ++ [return_html_as_fallback: true, repo: Bonfire.Common.Config.repo()]
+    case maybe_apply(
+           Bonfire.Federate.ActivityPub.AdapterUtils,
+           :get_or_fetch_and_create_by_uri,
+           [url, opts ++ [return_html_as_fallback: true, repo: Bonfire.Common.Config.repo()]],
+           fallback_return: nil
          )
          |> debug("fetched using AP within Unfurl") do
       {:ok, %{status: status_code, body: body} = response} ->

@@ -166,7 +166,7 @@ defmodule Bonfire.Files.Prepare do
       {:ok, nil} ->
         {:ok, nil}
 
-      {:ok, file} ->
+      {:ok, %Waffle.File{} = file} ->
         # returns file_name of transformation
         file_name = Versioning.resolve_file_name(definition, version, {file, scope})
         file = %Waffle.File{file | file_name: file_name}
@@ -178,7 +178,7 @@ defmodule Bonfire.Files.Prepare do
         #   Waffle.File.write!(destination_path, binary)
         #   %Waffle.File{file | path: destination_path}
         # else
-        file
+        # file
 
         # TODO?
         # case definition.transform(version, {file, scope}) do
