@@ -70,7 +70,7 @@ defmodule Bonfire.Files.Media do
       |> upload_changeset(attrs)
 
     case Bonfire.Files.remote_url(nil, cs.changes, nil, cache: false) do
-      "http" <> _ = url ->
+      "http" <> _ ->
         #  NOTE: need to avoid storing expiring presigned URLs in DB
         Changeset.cast(cs, %{path: nil}, @cast)
 
@@ -355,7 +355,10 @@ defmodule Bonfire.Files.Media do
     media_label_and_alt(media) || description(media) |> Bonfire.Common.Text.text_only()
   end
 
-  @doc "A media's metadata with the width, height and blurhash its stored file adds (only those: the file's other keys are not for API clients), the media's own keys first"
+  # an SSO link's Media keeps the provider's tokens under the provider's key, for the server to call the provider with (see `Bonfire.OpenID.Client.link_provider_alias/4`)
+  @secret_token_keys ~w(access_token refresh_token id_token)
+
+  @doc "A media's metadata for API clients: the width, height and blurhash its stored file adds (only those: the file's other keys are not for API clients), the media's own keys first, without the tokens an SSO link keeps"
   def metadata(%{metadata: metadata} = media) do
     case media do
       # atom keys on a fresh upload, strings once read back
@@ -368,6 +371,10 @@ defmodule Bonfire.Files.Media do
       _ ->
         metadata || %{}
     end
+    |> Map.new(fn
+      {key, %{} = value} -> {key, Map.drop(value, @secret_token_keys)}
+      key_value -> key_value
+    end)
   end
 
   def metadata(_), do: %{}
@@ -798,7 +805,7 @@ defmodule Bonfire.Files.Media do
   defp receive_object(
          creator,
          activity,
-         %{data: %{"type" => audio_type, "audio" => %{"url" => urls}} = object_data} = ap_object,
+         %{data: %{"type" => audio_type, "audio" => %{"url" => urls}}} = ap_object,
          extra_opts
        )
        when is_in(audio_type, ["Audio", "PodcastEpisode"]) and
@@ -1576,12 +1583,12 @@ defmodule Bonfire.Files.Media do
     end
   end
 
-  def get_or_add_media_by_uri(current_user, uri, to_boundary, to_circles, opts) do
+  def get_or_add_media_by_uri(_current_user, _uri, _to_boundary, _to_circles, _opts) do
     error(l("Saving a media requires a creator"))
   end
 
   # Helper to add post_create_fn if to_boundary or to_circles is provided
-  defp maybe_add_post_create_fn(opts, current_user, to_boundary, to_circles)
+  defp maybe_add_post_create_fn(opts, _current_user, to_boundary, to_circles)
        when is_binary(to_boundary) or (is_list(to_circles) and to_circles != []) do
     Keyword.put(opts, :post_create_fn, fn user, media, _opts ->
       publish_opts =

@@ -144,7 +144,7 @@ defmodule Bonfire.Files.EmojiUploader do
     )
   end
 
-  def archive_emoji(id, shortcode, user_or_scope) do
+  def archive_emoji(_id, shortcode, user_or_scope) do
     setting = Bonfire.Common.Settings.get([:custom_emoji, shortcode], nil, user_or_scope)
 
     if setting do

@@ -30,7 +30,6 @@ defmodule Bonfire.Files do
   use Bonfire.Common.Config
   use Bonfire.Common.Localise
   import Bonfire.Common.Config, only: [repo: 0]
-  require Needle.Changesets
   use Arrows
   import Untangle
 
@@ -450,7 +449,7 @@ defmodule Bonfire.Files do
   @doc """
   Attach a Media to an object.
   """
-  def attach_media(creator, media, object) do
+  def attach_media(_creator, media, object) do
     repo().insert(
       files_changeset(%{id: Types.uid(object), media: media, media_id: Enums.id(media)})
     )
@@ -629,7 +628,7 @@ defmodule Bonfire.Files do
 
   def local_path(module \\ nil, media, version \\ :default)
 
-  def local_path(module, %{file: %Entrepot.Locator{id: id} = locator}, version)
+  def local_path(_module, %{file: %Entrepot.Locator{id: id} = locator}, version)
       when is_binary(id),
       do: entrepot_storage_apply(:path, locator, version, [])
 
@@ -750,7 +749,7 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp do_delete_files(module, %{file: %Entrepot.Locator{id: id} = locator}, opts)
+  defp do_delete_files(_module, %{file: %Entrepot.Locator{id: id} = locator}, opts)
        when is_binary(id),
        do: entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
 
@@ -1342,7 +1341,7 @@ defmodule Bonfire.Files do
     }
   end
 
-  def ap_publish_activity(%Media{path: "http" <> _} = media) do
+  def ap_publish_activity(%Media{path: "http" <> _}) do
     #  skip remote links/docs
     nil
   end
@@ -1533,7 +1532,7 @@ defmodule Bonfire.Files do
   def ap_receive_attachments(
         %{character: %{peered: %{canonical_uri: actor_url}}} = creator,
         _primary_image?,
-        %{"name" => "Live stream preview", "url" => _gif_url} = attachment
+        %{"name" => "Live stream preview", "url" => _gif_url}
       ) do
     # special case for owncast stream
     # TODO: a better way?
@@ -1778,7 +1777,7 @@ defmodule Bonfire.Files do
     normalise_size(default, 8)
   end
 
-  def normalise_size(size, default) when is_number(size) do
+  def normalise_size(size, _default) when is_number(size) do
     size * 1_000_000
   end
 

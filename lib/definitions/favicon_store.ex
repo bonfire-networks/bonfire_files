@@ -31,7 +31,7 @@ defmodule Bonfire.Files.FaviconStore do
 
   def cached_or_async_fetch_url(url, opts \\ [])
 
-  def cached_or_async_fetch_url(url, opts) do
+  def cached_or_async_fetch_url(url, _opts) do
     info(url, "url")
     host = URI.parse(url).host
 

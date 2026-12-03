@@ -158,8 +158,8 @@ defmodule Bonfire.Files.Prepare do
   defp put_version(definition, scope, {%Task{}, {:ok, result}}),
     do: put_version(definition, scope, result)
 
-  defp put_version(definition, scope, {%Task{}, nil}), do: error(:timeout)
-  defp put_version(definition, scope, {%Task{}, other}), do: error(other)
+  defp put_version(_definition, _scope, {%Task{}, nil}), do: error(:timeout)
+  defp put_version(_definition, _scope, {%Task{}, other}), do: error(other)
 
   defp put_version(definition, scope, {version, result}) do
     case result do

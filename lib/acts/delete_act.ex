@@ -4,14 +4,10 @@ defmodule Bonfire.Files.Acts.Delete do
   """
   import Bonfire.Epics
   use Arrows
-  require Logger
 
   # alias Bonfire.Epics
   # alias Bonfire.Epics.Act
-  alias Bonfire.Epics.Epic
-  alias Bonfire.Common.Utils
   alias Bonfire.Common.Enums
-  alias Ecto.Changeset
 
   # see module documentation
   @doc false

@@ -3,7 +3,6 @@ defmodule Bonfire.Files.Queues.VideoTranscode do
   WIP https://github.com/bonfire-networks/bonfire-app/issues/920
   """
   # import Plug.Conn
-  import Phoenix.ConnTest
   use Untangle
   use Bonfire.Common.Config
 

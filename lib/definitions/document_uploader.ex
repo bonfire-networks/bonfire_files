@@ -13,7 +13,7 @@ defmodule Bonfire.Files.DocumentUploader do
     :noaction
   end
 
-  def transform(:thumbnail, {%{file_name: "http" <> _ = filename}, _scope}) do
+  def transform(:thumbnail, {%{file_name: "http" <> _}, _scope}) do
     :skip
   end
 

@@ -11,7 +11,6 @@ defmodule Bonfire.Files.Acts.URLPreviews do
   alias Bonfire.Epics
   alias Bonfire.Epics.Epic
 
-  alias Bonfire.Files
   alias Ecto.Changeset
   # alias Needle.Changesets
   # import Bonfire.Common.Config, only: [repo: 0]

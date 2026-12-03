@@ -10,10 +10,8 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     use Bonfire.Common.Repo
     import Untangle
 
-    alias Absinthe.Resolution.Helpers
     alias Bonfire.API.GraphQL
     alias Bonfire.API.GraphQL.Pagination
-    alias Bonfire.Common.Types
     alias Bonfire.Files
     alias Bonfire.Files.Media
 

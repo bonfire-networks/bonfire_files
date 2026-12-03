@@ -1,7 +1,6 @@
 defmodule Bonfire.Files.DOI do
   alias Unfurl.Fetcher
   alias Bonfire.Common.Utils
-  alias Bonfire.Common.HTTP
   import Untangle
 
   @doi_matcher "10.\d{4,9}\/[-._;()\/:A-Z0-9]+$"

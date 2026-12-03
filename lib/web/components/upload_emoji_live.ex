@@ -41,7 +41,7 @@ defmodule Bonfire.Files.Web.UploadEmojiLive do
     {:noreply, socket}
   end
 
-  def handle_event("upload", %{"label" => label, "shortcode" => shortcode} = params, socket)
+  def handle_event("upload", %{"label" => label, "shortcode" => shortcode}, socket)
       when is_binary(label) and label != "" and is_binary(shortcode) and shortcode != "" do
     current_user = current_user(socket)
     scope = e(assigns(socket), :scope, nil)

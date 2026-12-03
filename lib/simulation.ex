@@ -7,7 +7,6 @@ defmodule Bonfire.Files.Simulation do
   alias Bonfire.Files.DocumentUploader
   alias Bonfire.Files.IconUploader
   alias Bonfire.Files.ImageUploader
-  alias Bonfire.Files.Media
 
   @icon_file %{
     path: Path.expand("../test/fixtures/150.png", __DIR__),

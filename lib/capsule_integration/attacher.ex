@@ -2,14 +2,14 @@ defmodule Bonfire.Files.CapsuleIntegration.Attacher do
   import Untangle
   use Bonfire.Common.Config
 
-  def storages(upload, Bonfire.Files.FaviconStore) do
+  def storages(_upload, Bonfire.Files.FaviconStore) do
     [
       cache: Entrepot.Storages.Disk,
       store: Entrepot.Storages.Disk
     ]
   end
 
-  def storages(upload, module) do
+  def storages(_upload, _module) do
     # IO.inspect(upload, label: "uuuu")
     # IO.inspect(module, label: "mmmm")
 
@@ -33,7 +33,7 @@ defmodule Bonfire.Files.CapsuleIntegration.Attacher do
     |> Entrepot.Ecto.upload(attrs, [field], module, :attach)
   end
 
-  def upload(changeset, field, attrs) do
+  def upload(changeset, _field, _attrs) do
     changeset
     |> debug()
 
