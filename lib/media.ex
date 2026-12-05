@@ -1109,15 +1109,16 @@ defmodule Bonfire.Files.Media do
     end)
   end
 
+  # TODO: unused, looked up the size of the selected video among a list of url maps
   # Helper to find the size of the selected video
-  defp find_video_size(urls, selected_url) when is_list(urls) and is_binary(selected_url) do
-    urls
-    |> Enum.find(fn url -> url["href"] == selected_url end)
-    |> case do
-      %{"size" => size} when is_integer(size) -> size
-      _ -> 0
-    end
-  end
+  # defp find_video_size(urls, selected_url) when is_list(urls) and is_binary(selected_url) do
+  #   urls
+  #   |> Enum.find(fn url -> url["href"] == selected_url end)
+  #   |> case do
+  #     %{"size" => size} when is_integer(size) -> size
+  #     _ -> 0
+  #   end
+  # end
 
   def maybe_fetch_and_save(current_user, url, opts \\ [])
 

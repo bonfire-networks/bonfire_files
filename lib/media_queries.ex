@@ -38,6 +38,90 @@ defmodule Bonfire.Files.Media.Queries do
     )
   end
 
+  @doc """
+  Media, one row each, with the activities that reach them, as a query for the caller to run with its repo (`bonfire_social` builds its media feeds on it, as `bonfire_files` is an optional dependency there).
+
+  `qualifying_activities_query` selects the activities as `%{id: activity_id, object_id: ...}` (and any metrics the caller adds). The media are bound as `:main_object` and the activities as `:per_media_subquery`, grouped by media, with the virtual fields `object_count` and `newest_activity_id` selected.
+  """
+  def aggregated_by_activities(qualifying_activities_query) do
+    # Start from Media table and join the qualifying activities, each with the media it reaches
+    from(media in Media,
+      as: :main_object,
+      inner_join: per_media_subquery in subquery(with_media_ids(qualifying_activities_query)),
+      as: :per_media_subquery,
+      on: per_media_subquery.media_id == media.id,
+      # Group by media path (URL) and id
+      group_by: [media.path, media.id],
+      # Select into Media struct with virtual fields
+      select: %{
+        media
+        | # Virtual fields - always include these for display/postload
+          object_count:
+            selected_as(count(per_media_subquery.object_id, :distinct), :object_count),
+          newest_activity_id: selected_as(max(per_media_subquery.id), :newest_activity_id)
+
+          #  Do we need these? should at least have a limit on the array size:
+          # activity_ids: fragment("array_agg(DISTINCT ?)", activity.id),
+          # sharer_ids: fragment("array_agg(DISTINCT ?)", a.subject_id)
+      }
+    )
+  end
+
+  # An activity reaches media in two ways: its object has them attached (a `Bonfire.Files` row keyed by the object, pointing to the media), or its object is the media. One arm per way, each an equality join that an index serves, instead of one join with an OR across both tables, which no index can serve (Postgres then merge-joined every media row once per activity). The second arm keeps only media attached somewhere, as the OR join did, which required a `Bonfire.Files` row for every media.
+  defp with_media_ids(qualifying_activities_query) do
+    qualifying = subquery(qualifying_activities_query)
+
+    via_attachment =
+      from(per_activity in qualifying,
+        inner_join: files in Bonfire.Files,
+        on: files.id == per_activity.id,
+        select: merge(per_activity, %{media_id: files.media_id})
+      )
+
+    from(per_activity in qualifying,
+      inner_join: media in Media,
+      as: :media_itself,
+      on: media.id == per_activity.id,
+      where:
+        exists(
+          from(files in Bonfire.Files,
+            where: files.media_id == parent_as(:media_itself).id,
+            select: 1
+          )
+        ),
+      select: merge(per_activity, %{media_id: media.id})
+    )
+    |> union_all(^via_attachment)
+  end
+
+  @doc """
+  The ids of the media (bound as `:media`) that meet `condition` (a dynamic), newest first by default, as a query for the caller to run with its repo.
+
+  Options: `:limit` (required), `:offset`, `:order` (`:asc` or `:desc`, the order the ids are scanned in) and `:after_id`, which leaves out the media up to that id in that order.
+  """
+  def candidate_ids(condition, opts) do
+    order = Keyword.get(opts, :order, :desc)
+
+    from(media in Media,
+      as: :media,
+      where: ^condition,
+      select: media.id,
+      limit: ^Keyword.fetch!(opts, :limit)
+    )
+    |> then(fn query ->
+      case Keyword.get(opts, :offset, 0) do
+        0 -> query
+        offset -> offset(query, ^offset)
+      end
+    end)
+    |> order_by([media: media], [{^order, media.id}])
+    |> beyond_id(order, opts[:after_id])
+  end
+
+  defp beyond_id(query, _order, nil), do: query
+  defp beyond_id(query, :desc, id), do: where(query, [media: media], media.id < ^id)
+  defp beyond_id(query, :asc, id), do: where(query, [media: media], media.id > ^id)
+
   def query(Media), do: from(c in Media, as: :content) |> filter(order: [desc: :id])
 
   def query(filters), do: query(Media, filters)

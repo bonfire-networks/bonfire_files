@@ -57,6 +57,32 @@ defmodule Bonfire.Files.BannerTest do
     end
   end
 
+  describe "dominant color" do
+    test "returns a hex color computed from the image, not the fallback" do
+      color = MediaEdit.dominant_color(image_file().path, 15, "no-color-computed")
+
+      assert color =~ ~r/^#[0-9A-F]{6}$/i
+    end
+
+    test "the profile hero helper returns a hex color for a local avatar and no custom banner" do
+      # a path relative to the project, as stored for a local avatar; the `..` segment keeps the cache key unique to this test
+      avatar_path =
+        Path.relative_to(image_file().path, Config.get(:project_path))
+        |> Path.dirname()
+        |> Path.join("../fixtures/600x800.png")
+
+      color =
+        Bonfire.Common.Media.maybe_dominant_color(
+          %{},
+          avatar_path,
+          Bonfire.Common.Media.banner_fallback()
+        )
+
+      assert is_binary(color)
+      assert color =~ ~r/^#[0-9A-F]{6}$/i
+    end
+  end
+
   defp parse_geometry(geometry) do
     [w, h] = geometry |> String.split("x") |> Enum.map(&String.to_integer/1)
     {w, h}

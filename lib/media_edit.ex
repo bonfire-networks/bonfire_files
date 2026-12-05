@@ -272,7 +272,13 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   # where the image can't be resized, the frame is kept at the video's own size: never scaled up, though not shrunk either
-  defp ffmpegthumbnailer_frame(ffmpegthumbnailer, input, max_size, scrub_opts, waffle_file) do
+  defp ffmpegthumbnailer_frame(
+         ffmpegthumbnailer,
+         input,
+         max_size,
+         scrub_opts,
+         %Waffle.File{} = waffle_file
+       ) do
     frame = "#{Waffle.File.generate_temporary_path()}.jpg"
 
     # a list, so a path with a space in it stays one argument (see `image/3`)
@@ -295,7 +301,7 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   # shrinks a video's poster frame with the same tools `image/4` picks (vipsthumbnail, ImageMagick, then the `Image` library), so a host without the `Image` library still shrinks it
-  defp shrink_frame(frame, max_size, waffle_file) do
+  defp shrink_frame(frame, max_size, %Waffle.File{} = waffle_file) do
     {max_width, max_height} = width_and_height(max_size)
     file = %Waffle.File{waffle_file | path: frame, file_name: Path.basename(frame)}
 
@@ -411,7 +417,7 @@ defmodule Bonfire.Files.MediaEdit do
       choose_executable(:thumbnail_pdf, "vips") ->
         {:vips,
          fn original_path, new_path ->
-           " copy #{original_path}[n=1,page=1,dpi=144] #{String.slice(new_path, 0..-5)}"
+           " copy #{original_path}[n=1,page=1,dpi=144] #{String.slice(new_path, 0..-5//1)}"
          end, :png}
 
       true ->
@@ -570,7 +576,7 @@ defmodule Bonfire.Files.MediaEdit do
   # one `-strip` per run: the EXIF chunk goes, then the XMP one. The colour profile stays, it has no location
   defp strip_metadata_tool("webp") do
     if webpmux = choose_executable(:strip, "webpmux") do
-      fn _version, %{path: input} = waffle_file ->
+      fn _version, %Waffle.File{path: input} = waffle_file ->
         # the file keeps the extension of its name
         without_exif = Waffle.File.generate_temporary_path(waffle_file)
         output = Waffle.File.generate_temporary_path(waffle_file)
@@ -917,7 +923,7 @@ defmodule Bonfire.Files.MediaEdit do
   defp image_source(path, true) when is_binary(path), do: Image.open(path, pages: :all)
   defp image_source(image, _animated), do: {:ok, image}
 
-  defp image_strip_metadata(image, animated \\ false)
+  # defp image_strip_metadata(image, animated)
 
   # the fields that tell the frames apart (their height, delays and loop count) stay, or the saved file would be one tall frame
   defp image_strip_metadata(image, true) do
@@ -934,7 +940,7 @@ defmodule Bonfire.Files.MediaEdit do
     end
   end
 
-  def image_save_temp_file(image, waffle_file \\ %Waffle.File{}, tmp_path \\ nil) do
+  def image_save_temp_file(image, %Waffle.File{} = waffle_file \\ %Waffle.File{}, tmp_path \\ nil) do
     tmp_path = tmp_path || Waffle.File.generate_temporary_path(waffle_file.file_name)
 
     with {:ok, _} <-
@@ -965,10 +971,9 @@ defmodule Bonfire.Files.MediaEdit do
   def dominant_color(file_path_or_binary_or_stream, bins \\ 15, fallback \\ "#FFF8E7") do
     with true <- !!choose_executable(:dominant_color, Image),
          {:ok, img} <- Image.open(file_path_or_binary_or_stream),
-         {:ok, rgb} <-
-           Image.dominant_color(img, [{:bins, bins}]),
-         {:ok, color} <- Image.Color.rgb_to_hex(rgb) do
-      color
+         {:ok, [r, g, b]} <-
+           Image.dominant_color(img, [{:bins, bins}]) do
+      "#" <> Base.encode16(<<r, g, b>>)
     else
       e ->
         error(e, "Could not calculate image color")

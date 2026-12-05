@@ -84,26 +84,28 @@ defmodule Bonfire.Files.Definition do
         end
       end
 
-      def build_metadata(%{default: %{path: path}}, storage, opts)
-          when __MODULE__ in [
-                 Bonfire.Files.ImageUploader,
-                 Bonfire.Files.BannerUploader,
-                 Bonfire.Files.IconUploader,
-                 Bonfire.Files.InstanceIconUploader
-               ] and is_binary(path) do
-        %{}
-        |> then(fn meta ->
-          if hash = Bonfire.Files.Blurred.make_blurhash(path),
-            do: Map.put(meta, :blurhash, hash),
-            else: meta
-        end)
-        |> then(fn meta ->
-          case Bonfire.Files.MediaEdit.dimensions(path) do
-            {width, height} -> Map.merge(meta, %{width: width, height: height})
-            _ -> meta
-          end
-        end)
-        |> debug()
+      # decided when the using module compiles, so other uploaders don't get a clause whose guard can never match
+      if __MODULE__ in [
+           Bonfire.Files.ImageUploader,
+           Bonfire.Files.BannerUploader,
+           Bonfire.Files.IconUploader,
+           Bonfire.Files.InstanceIconUploader
+         ] do
+        def build_metadata(%{default: %{path: path}}, _storage, _opts) when is_binary(path) do
+          %{}
+          |> then(fn meta ->
+            if hash = Bonfire.Files.Blurred.make_blurhash(path),
+              do: Map.put(meta, :blurhash, hash),
+              else: meta
+          end)
+          |> then(fn meta ->
+            case Bonfire.Files.MediaEdit.dimensions(path) do
+              {width, height} -> Map.merge(meta, %{width: width, height: height})
+              _ -> meta
+            end
+          end)
+          |> debug()
+        end
       end
 
       def build_metadata(upload, storage, opts) do

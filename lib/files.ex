@@ -531,9 +531,7 @@ defmodule Bonfire.Files do
     |> Changeset.unique_constraint(@cast)
   end
 
-  @doc """
-  Return the URL that a local file has.
-  """
+  # Return the URL that a local file has.
 
   defp url_expiration_ttl do
     # takes hours, outputs seconds

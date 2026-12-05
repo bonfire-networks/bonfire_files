@@ -97,6 +97,55 @@ defmodule Bonfire.Files.StoredExtensionTest do
     assert Files.remote_url(nil, upload, :default) |> String.ends_with?(".pdf")
   end
 
+  describe "build_metadata/3" do
+    @png Path.expand("fixtures/600x800.png", __DIR__)
+
+    test "the image uploaders read the dimensions of the file" do
+      for uploader <- [ImageUploader, IconUploader, BannerUploader, InstanceIconUploader] do
+        assert %{width: 600, height: 800} =
+                 uploader.build_metadata(%{default: %{path: @png}}, :store, [])
+      end
+    end
+
+    test "the other uploaders return an empty map for the same file" do
+      for uploader <- [
+            Bonfire.Files.DocumentUploader,
+            Bonfire.Files.VideoUploader,
+            Bonfire.Files.EmojiUploader
+          ] do
+        assert %{} == uploader.build_metadata(%{default: %{path: @png}}, :store, [])
+      end
+    end
+
+    test "an image uploader without a binary path returns an empty map" do
+      assert %{} == ImageUploader.build_metadata(%{default: %{path: nil}}, :store, [])
+      assert %{} == ImageUploader.build_metadata(%{default: %{}}, :store, [])
+    end
+
+    # the image metadata clause is only compiled into the image uploaders: thumbnail, image metadata, fallback
+    test "only the image uploaders have the image metadata clause compiled in" do
+      for uploader <- [ImageUploader, IconUploader, BannerUploader, InstanceIconUploader],
+          do: assert(clause_count(uploader) == 3)
+
+      for uploader <- [
+            Bonfire.Files.DocumentUploader,
+            Bonfire.Files.VideoUploader,
+            Bonfire.Files.EmojiUploader
+          ],
+          do: assert(clause_count(uploader) == 2)
+    end
+  end
+
+  defp clause_count(module) do
+    {:ok, {_, [debug_info: {:debug_info_v1, backend, data}]}} =
+      :beam_lib.chunks(:code.which(module), [:debug_info])
+
+    {:ok, %{definitions: defs}} = backend.debug_info(:elixir_v1, module, data, [])
+
+    {_, _, _, clauses} = Enum.find(defs, &match?({{:build_metadata, 3}, _, _, _}, &1))
+    length(clauses)
+  end
+
   defp stored_files(creator) do
     Path.wildcard("data/uploads/#{creator.id}/**/*")
     |> Enum.filter(&File.regular?/1)
