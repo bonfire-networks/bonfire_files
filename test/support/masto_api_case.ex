@@ -28,9 +28,6 @@ defmodule Bonfire.Files.MastoApiCase do
     @moduledoc "Helper functions for Mastodon API testing."
 
     import Plug.Conn
-    import Phoenix.ConnTest
-
-    @endpoint Application.compile_env!(:bonfire, :endpoint_module)
 
     def masto_api_conn(conn, opts \\ []) do
       conn
