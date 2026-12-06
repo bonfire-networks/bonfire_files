@@ -433,7 +433,7 @@ defmodule Bonfire.Files.ImagesTest do
         # a function transformation runs its tools itself, and gives the file it made
         {transform, _ext} when is_function(transform, 2) ->
           {:ok, %{path: made}} =
-            transform.(:default, %Waffle.File{path: input, file_name: Path.basename(input)})
+            transform.(:default, %Entrepot.LocalFile{path: input, file_name: Path.basename(input)})
 
           geometry(made)
 
@@ -442,7 +442,7 @@ defmodule Bonfire.Files.ImagesTest do
             case transformation do
               {tool, args, _ext} when is_function(args) -> {tool, args.(input, output)}
               {tool, args} when is_function(args) -> {tool, args.(input, output)}
-              {tool, args} -> {tool, [input | String.split(args, " ")] ++ [output]}
+              {tool, args} -> {tool, [input | args] ++ [output]}
             end
 
           {_, 0} =

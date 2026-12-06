@@ -8,8 +8,8 @@ defmodule Bonfire.Files do
   An uploader definition must be provided for each upload, or will be automatically chosen based on the file type.
 
   A few definitions exist as defaults inside of this namespace, but you can also define
-  your own - a `Bonfire.Files.Definition` is an extension of `Waffle.Definition`,
-  however the `allowed_media_types/0` and `max_file_size/0` callback are added,
+  your own - a `Bonfire.Files.Definition` defines its versions, `transform/2`, `async/0` and `filename/2`,
+  and the `allowed_media_types/0` and `max_file_size/0` callbacks,
   with which you need to define what media types are accepted for these types of uploads.
   (You can also return `:all` to accept all media types).
 
@@ -115,11 +115,9 @@ defmodule Bonfire.Files do
     end
   end
 
-  @max_download_redirects 3
-
   # the temp file keeps the extension of the URL's path, which the stored file's extension comes from
   defp download_to_tmp(url) do
-    with {:ok, body} <- fetch_body(url) do
+    with {:ok, body} <- Bonfire.Files.UriFetcher.fetch(URI.parse(url)) do
       tmp_path =
         Path.join(
           System.tmp_dir!(),
@@ -127,41 +125,6 @@ defmodule Bonfire.Files do
         )
 
       with :ok <- File.write(tmp_path, body), do: {:ok, tmp_path}
-    end
-  end
-
-  @doc """
-  Fetches a URL's body through `Bonfire.Common.HTTP` (every hop checked against private and loopback hosts, body size capped), following a few redirects. Also set as the `:entrepot, :uri_fetcher`, so the library's own `%URI{}` uploads are fetched the same way. Takes a URL string or a `%URI{}`.
-  """
-  def fetch_body(url, redirects_left \\ @max_download_redirects)
-
-  def fetch_body(%URI{} = uri, redirects_left),
-    do: fetch_body(URI.to_string(uri), redirects_left)
-
-  def fetch_body(url, redirects_left) do
-    case Bonfire.Common.HTTP.get(url) do
-      {:ok, %{status: 200, body: body}} when is_binary(body) ->
-        {:ok, body}
-
-      {:ok, %{status: status, headers: headers}}
-      when status in [301, 302, 303, 307, 308] and redirects_left > 0 ->
-        case Enum.find_value(headers, fn {k, v} -> String.downcase(k) == "location" && v end) do
-          location when is_binary(location) ->
-            # the next hop is requested through the same client, so it is checked again
-            fetch_body(URI.merge(url, location) |> URI.to_string(), redirects_left - 1)
-
-          _ ->
-            {:error, :redirect_without_location}
-        end
-
-      {:ok, %{status: status}} ->
-        {:error, {:unexpected_status, status}}
-
-      {:error, _} = err ->
-        err
-
-      other ->
-        {:error, other}
     end
   end
 
@@ -184,7 +147,7 @@ defmodule Bonfire.Files do
 
     with {:ok, tmp_path} <-
            maybe_move(opts[:move_original], upload_filename, "#{id}#{client_extension}"),
-         {:ok, file} <- init_file(module, tmp_path),
+         {:ok, file} <- init_file(tmp_path),
          {:ok, file_info} <- extract_metadata(file),
          # stored under the extension of the type found in the bytes: the tools that transform the file pick their output format from it, and the client's name can claim any type
          final_filename <- "#{id}#{stored_extension(file_info, client_extension)}",
@@ -222,10 +185,10 @@ defmodule Bonfire.Files do
         |> Map.put(:file, new_paths)
       )
     else
-      # a refusal made by a transformation comes back wrapped by the task that ran it
-      {:error, [{%Task{}, _} = failed | _]} ->
+      # a version that failed: a refusal made by its transformation, or what it failed with (a missing tool, a tool's error, a timeout)
+      {:error, [{_version, reason} | _]} ->
         {:error,
-         task_failure(failed, e(attrs, :client_name, nil) || Path.basename(upload_filename))}
+         version_failure(reason, e(attrs, :client_name, nil) || Path.basename(upload_filename))}
 
       {:error, [error]} ->
         error(error)
@@ -360,17 +323,22 @@ defmodule Bonfire.Files do
     error(other, "File info not available so file type and/or size could not be validated")
   end
 
-  # what a task that ran a transformation came back with when it failed: a refusal it made is passed on as it is, and anything else (a tool's error output, a timeout (`nil`), an exit) becomes a readable error naming the file, the reason logged
-  defp task_failure({%Task{}, {:ok, {:error, %Bonfire.Fail{} = fail}}}, _name), do: fail
+  # what a version's transformation failed with: a refusal it made is passed on as it is, and anything else (a missing tool, a tool's error output, a timeout, an exit) becomes a readable error naming the file, the reason logged
+  defp version_failure({:error, reason}, name), do: version_failure(reason, name)
+  defp version_failure(%Bonfire.Fail{} = fail, _name), do: fail
 
-  defp task_failure({%Task{}, result}, name) do
-    reason =
-      case result do
-        {:ok, {:error, reason}} -> reason
-        nil -> :timeout
-        other -> other
-      end
+  defp version_failure({:missing_executable, tool} = reason, name) do
+    # the tool's name goes to the log only, the person uploading has no use for it
+    warn(reason, "Could not process #{name}, a tool it needs is not installed: #{inspect(tool)}")
 
+    %Bonfire.Fail{
+      code: :file_processing_failed,
+      message: l("A tool needed to process the file is not installed"),
+      status: 422
+    }
+  end
+
+  defp version_failure(reason, name) do
     warn(reason, "Could not process #{name}")
 
     %Bonfire.Fail{
@@ -560,7 +528,7 @@ defmodule Bonfire.Files do
     maybe_cached_entrepot_url(locator, version, opts)
   end
 
-  def remote_url(module, %Media{} = media, version, _opts)
+  def remote_url(module, %Media{} = media, version, opts)
       when is_atom(module) and not is_nil(module) do
     case media.path do
       "http" <> _ = url ->
@@ -570,8 +538,17 @@ defmodule Bonfire.Files do
 
       _ ->
         # backwards compatibility for Waffle uploads
-        debug(module, "Media not stored with entrepot, fallback to delegating to")
-        module.url({media.path, %{creator_id: media.creator_id}}, version)
+        debug(
+          module,
+          "Media not stored with entrepot, fallback to the locator Waffle would have used"
+        )
+
+        # TODO: remove with the compat paths, once the Waffle-era files are migrated
+        # module.url({media.path, %{creator_id: media.creator_id}}, version)
+        case legacy_locator(media, module, version) do
+          %Entrepot.Locator{} = locator -> maybe_cached_entrepot_url(locator, :default, opts)
+          _ -> nil
+        end
     end
   end
 
@@ -597,13 +574,10 @@ defmodule Bonfire.Files do
     end
   end
 
-  def remote_url(_, %Media{metadata: %{"module" => definition}} = media, version, opts) do
-    case Types.maybe_to_atom(definition) do
-      module when is_atom(module) and not is_nil(module) ->
-        remote_url(module, media, version, opts)
-
-      _ ->
-        remote_url_fallback(media)
+  def remote_url(_, %Media{} = media, version, opts) do
+    case media_module(media) do
+      nil -> remote_url_fallback(media)
+      module -> remote_url(module, media, version, opts)
     end
   end
 
@@ -624,6 +598,39 @@ defmodule Bonfire.Files do
     nil
   end
 
+  @doc "The `%Entrepot.Locator{}` of a file Waffle stored for `media` (a `path` and no `file`): `storage_dir`, the name, and the extension that version's file had. Nil for a remote `path` or a version the `definition` doesn't have."
+  def legacy_locator(media, definition, version \\ :default)
+
+  def legacy_locator(media, definition, nil), do: legacy_locator(media, definition, :default)
+
+  def legacy_locator(%{path: "http" <> _}, _definition, _version), do: nil
+
+  def legacy_locator(%{path: path} = media, definition, version) when is_binary(path) do
+    # known versions come from the definition, as when the file was stored
+    with true <- version in definition.versions(),
+         ext when is_binary(ext) <- legacy_extension(definition, version, path) do
+      dir = definition.storage_dir(version, {nil, %{creator_id: Map.get(media, :creator_id)}})
+
+      %Entrepot.Locator{
+        id: Path.join(dir, Path.basename(path, Path.extname(path)) <> "." <> ext),
+        storage: Bonfire.Files.CapsuleIntegration.Attacher.storages(nil, definition)[:store]
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  def legacy_locator(_media, _definition, _version), do: nil
+
+  # the extension each version's file had under Waffle, frozen so the id doesn't depend on the tools installed now
+  defp legacy_extension(Bonfire.Files.DocumentUploader, :thumbnail, _path), do: "png"
+  defp legacy_extension(Bonfire.Files.VideoUploader, :thumbnail, _path), do: "jpg"
+
+  defp legacy_extension(_definition, :default, path),
+    do: path |> Path.extname() |> String.trim_leading(".")
+
+  defp legacy_extension(_definition, _version, _path), do: nil
+
   def local_path(module \\ nil, media, version \\ :default)
 
   def local_path(_module, %{file: %Entrepot.Locator{id: id} = locator}, version)
@@ -633,8 +640,15 @@ defmodule Bonfire.Files do
   def local_path(_module, %Entrepot.Locator{id: id} = locator, version) when is_binary(id),
     do: entrepot_storage_apply(:path, locator, version, [])
 
-  def local_path(module, %Media{} = media, version) when is_atom(module) and not is_nil(module),
-    do: module.path({media.path, %{creator_id: media.creator_id}}, version)
+  def local_path(module, %Media{} = media, version) when is_atom(module) and not is_nil(module) do
+    # TODO: remove with the compat paths, once the Waffle-era files are migrated. The old body called `module.path/2`, which nothing defines
+    # module.path({media.path, %{creator_id: media.creator_id}}, version)
+    case legacy_locator(media, module, version) do
+      # the locator is already that version's file, so it is read as the default
+      %Entrepot.Locator{} = locator -> local_path(nil, locator, :default)
+      _ -> nil
+    end
+  end
 
   def local_path(module, media_id, version)
       when is_binary(media_id) and is_atom(module) do
@@ -647,13 +661,10 @@ defmodule Bonfire.Files do
     end
   end
 
-  def local_path(_, %Media{metadata: %{"module" => definition}} = media, version) do
-    case Types.maybe_to_atom(definition) do
-      module when is_atom(module) and not is_nil(module) ->
-        local_path(module, media, version)
-
-      _ ->
-        nil
+  def local_path(_, %Media{} = media, version) do
+    case media_module(media) do
+      nil -> nil
+      module -> local_path(module, media, version)
     end
   end
 
@@ -747,17 +758,61 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp do_delete_files(_module, %{file: %Entrepot.Locator{id: id} = locator}, opts)
-       when is_binary(id),
-       do: entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
+  defp do_delete_files(module, %{file: %Entrepot.Locator{id: id} = locator} = media, opts)
+       when is_binary(id) do
+    opts = Bonfire.Common.Opts.to_options(opts)
+    result = entrepot_storage_apply(:delete, locator, opts)
 
+    # other metadata (eg. width, blurhash) is not a file, so only the definition's own versions are deleted
+    # without a module, the media's own metadata names it
+    module = module || media_module(media)
+
+    for version <- delete_version_keys(module),
+        # a version that was never stored is not an error
+        do: entrepot_storage_apply(:delete, locator, version, opts)
+
+    result
+  end
+
+  defp delete_version_keys(module) when is_atom(module) and not is_nil(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :versions, 0),
+      do: module.versions() -- [:default],
+      else: []
+  end
+
+  defp delete_version_keys(_), do: []
+
+  # a Media straight after insert holds `:module`, one loaded from the DB holds "module"
+  defp media_module(%{metadata: %{} = metadata}) do
+    case Types.maybe_to_atom(metadata["module"] || metadata[:module]) do
+      module when is_atom(module) and not is_nil(module) -> module
+      _ -> nil
+    end
+  end
+
+  defp media_module(_), do: nil
+
+  # a bare locator has no module, so only its own file goes
   defp do_delete_files(_module, %Entrepot.Locator{id: id} = locator, opts) when is_binary(id),
-    do: do_delete_files(:delete, locator, opts)
+    do: entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
 
-  defp do_delete_files(module, %Media{} = media, _opts)
-       when is_atom(module) and not is_nil(module),
-       #  to support old Waffle files
-       do: module.delete({media.path, media.creator_id})
+  defp do_delete_files(module, %Media{} = media, opts)
+       when is_atom(module) and not is_nil(module) do
+    # TODO: remove with the compat paths, once the Waffle-era files are migrated
+    for version <- module.versions(),
+        %Entrepot.Locator{} = locator <- [legacy_locator(media, module, version)] do
+      # a version that was never stored is not an error, as with Waffle
+      entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
+    end
+
+    :ok
+  end
+
+  # for old Waffle files, replaced by the above
+  # defp do_delete_files(module, %Media{} = media, _opts)
+  #      when is_atom(module) and not is_nil(module),
+  #  to support old Waffle files
+  #      do: module.delete({media.path, media.creator_id})
 
   defp do_delete_files(module, media_id, opts)
        when is_binary(media_id) and is_atom(module) do
@@ -770,13 +825,10 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp do_delete_files(_, %Media{metadata: %{"module" => definition}} = media, opts) do
-    case Types.maybe_to_atom(definition) do
-      module when is_atom(module) and not is_nil(module) ->
-        do_delete_files(module, media, opts)
-
-      _ ->
-        nil
+  defp do_delete_files(_, %Media{} = media, opts) do
+    case media_module(media) do
+      nil -> nil
+      module -> do_delete_files(module, media, opts)
     end
   end
 
@@ -1008,16 +1060,10 @@ defmodule Bonfire.Files do
   defp redir_storage_apply(:lookup, :delete, _locator, _version, _opts), do: :ok
   defp redir_storage_apply(_kind, _fun, _locator, _version, _opts), do: nil
 
-  defp init_file(module, file) do
+  defp init_file(file) do
     file
     |> Bonfire.Common.Enums.input_to_atoms()
-    # handles downloading if remote URL
-    # Waffle only reads the definition's remote file headers here; the final definition is chosen from the file's type afterwards
-    |> Waffle.File.new(module || Bonfire.Files.ImageUploader)
-    |> case do
-      {:error, _} = e -> e
-      file -> {:ok, file}
-    end
+    |> Entrepot.LocalFile.new()
   end
 
   def extract_metadata(path) when is_binary(path) do

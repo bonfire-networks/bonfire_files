@@ -65,10 +65,11 @@ defmodule Bonfire.Files.RuntimeConfig do
         virtual_host: System.get_env("UPLOADS_S3_BUCKET_IN_HOSTNAME") == "true",
         unsigned: System.get_env("UPLOADS_S3_UNSIGNED_URLS") == "true"
 
-      config :waffle,
-        storage: Waffle.Storage.S3,
-        bucket: bucket,
-        asset_host: s3_url || default_asset_url
+      # TODO: remove, nothing reads `:waffle` config any more (new uploads and the Waffle-era compat paths go through Entrepot)
+      # config :waffle,
+      #   storage: Waffle.Storage.S3,
+      #   bucket: bucket,
+      #   asset_host: s3_url || default_asset_url
 
       config :ex_aws,
         http_client: ExAws.Request.Req,
@@ -138,14 +139,16 @@ defmodule Bonfire.Files.RuntimeConfig do
     else
       config :bonfire_files, :storage, :local
 
-      config :waffle,
-        storage: Waffle.Storage.Local,
-        # or {:system, "ASSET_HOST"}
-        asset_host: "/"
+      # TODO: remove, nothing reads `:waffle` config any more
+      # config :waffle,
+      #   storage: Waffle.Storage.Local,
+      #   # or {:system, "ASSET_HOST"}
+      #   asset_host: "/"
     end
 
+    # TODO: remove, URL uploads are fetched through `Bonfire.Common.HTTP`, not Waffle's client
     # the client Waffle uses to download a file added by URL
-    config :waffle, http_client: Waffle.HTTPClient.Req
+    # config :waffle, http_client: Waffle.HTTPClient.Req
 
     # the types that are accepted depend on the tools this machine has (probed once, here at boot)
     Bonfire.Files.MediaEdit.block_untrusted_loaders()

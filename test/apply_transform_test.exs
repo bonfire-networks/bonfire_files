@@ -13,7 +13,7 @@ defmodule Bonfire.Files.ApplyTransformTest do
     path = Path.join(dir, "in.png")
     File.cp!(@fixture, path)
     on_exit(fn -> File.rm_rf(dir) end)
-    {:ok, wf: %Waffle.File{path: path, file_name: "in.png"}}
+    {:ok, wf: %Entrepot.LocalFile{path: path, file_name: "in.png"}}
   end
 
   test ":noaction gives the file back untouched", %{wf: file} do
@@ -36,16 +36,16 @@ defmodule Bonfire.Files.ApplyTransformTest do
 
   if System.find_executable("convert") do
     test "{cmd, args} runs the tool and gives the new file", %{wf: file} do
-      assert {:ok, %Waffle.File{path: out}} =
-               MediaEdit.apply_transform({:convert, "-resize 50x50"}, file)
+      assert {:ok, %Entrepot.LocalFile{path: out}} =
+               MediaEdit.apply_transform({:convert, ["-resize", "50x50"]}, file)
 
       assert out != file.path
       assert File.exists?(out)
     end
 
     test "{cmd, args, ext} gives a file with that extension", %{wf: file} do
-      assert {:ok, %Waffle.File{path: out}} =
-               MediaEdit.apply_transform({:convert, "-resize 50x50", "jpg"}, file)
+      assert {:ok, %Entrepot.LocalFile{path: out}} =
+               MediaEdit.apply_transform({:convert, ["-resize", "50x50"], "jpg"}, file)
 
       assert Path.extname(out) == ".jpg"
       assert File.exists?(out)

@@ -24,8 +24,15 @@ defmodule Bonfire.Files.BannerTest do
     yes? = ~w(true yes 1)
 
     if System.get_env("CI") not in yes? do
-      test "crops an uploaded banner to a 3:1 ratio within the max bounds" do
-        assert {:ok, upload} = fake_upload(image_file(), BannerUploader)
+      test "crops an uploaded banner bigger than the max bounds to a 3:1 ratio" do
+        source =
+          Path.join(System.tmp_dir!(), "banner_big_#{System.unique_integer([:positive])}.png")
+
+        on_exit(fn -> File.rm(source) end)
+        Image.new!(2400, 1600, color: [200, 80, 40]) |> Image.write!(source)
+
+        assert {:ok, upload} =
+                 fake_upload(%{path: source, filename: "banner_big.png"}, BannerUploader)
 
         {w, h} =
           BannerUploader.remote_url(upload)
@@ -36,6 +43,22 @@ defmodule Bonfire.Files.BannerTest do
         # cropped to the hero's 3:1 ratio (regardless of which resize tool ran)...
         assert_in_delta w / h, 3.0, 0.05
         # ...and never enlarged past the configured 1500x500 cap
+        assert w <= 1500
+        assert h <= 500
+      end
+
+      test "an uploaded banner smaller than the max bounds is not enlarged" do
+        assert {:ok, upload} = fake_upload(image_file(), BannerUploader)
+
+        {w, h} =
+          BannerUploader.remote_url(upload)
+          |> String.trim_leading("/")
+          |> geometry()
+          |> parse_geometry()
+
+        # the 600x800 fixture stays within its own size, and within the cap
+        assert w <= 600
+        assert h <= 800
         assert w <= 1500
         assert h <= 500
       end

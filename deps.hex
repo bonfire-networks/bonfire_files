@@ -1,4 +1,5 @@
-waffle = "~> 2.0"
+# NOTE: nothing uses Waffle any more :)
+# waffle = "~> 2.0"
 
 entrepot = "~> 0.10.0"
 entrepot_ecto = "~> 0.10.0"
@@ -16,3 +17,5 @@ sizeable = "~> 1.0"
 
 unfurl = "~> 0.6"
 faviconic = "~> 0.3"
+
+ex_cmd = "~> 0.18"

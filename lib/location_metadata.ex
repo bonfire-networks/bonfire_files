@@ -271,34 +271,13 @@ defmodule Bonfire.Files.LocationMetadata do
     end
   end
 
-  # a `Port` rather than `System.cmd`, which can not be stopped once started: past the timeout the tool's process is killed, so it does not linger
+  # the runner stops the tool's process when it runs past the timeout; every line of a failure's output is kept, as `nothing` can be in any of them
   defp run(name, exe, args, timeout, nothing) do
-    port =
-      Port.open({:spawn_executable, exe}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        :hide,
-        args: args
-      ])
+    case Bonfire.Files.ExCmdRunner.run(exe, args, timeout: timeout, error_lines: :infinity) do
+      {:ok, out} ->
+        out
 
-    {:os_pid, os_pid} = Port.info(port, :os_pid)
-    collect(port, name, os_pid, args, nothing, System.monotonic_time(:millisecond) + timeout, [])
-  end
-
-  defp collect(port, name, os_pid, args, nothing, deadline, acc) do
-    left = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    receive do
-      {^port, {:data, data}} ->
-        collect(port, name, os_pid, args, nothing, deadline, [acc | data])
-
-      {^port, {:exit_status, 0}} ->
-        IO.iodata_to_binary(acc)
-
-      {^port, {:exit_status, status}} ->
-        out = IO.iodata_to_binary(acc)
-
+      {:error, {:exit_status, status, out}} ->
         if nothing && out =~ nothing do
           # the tool's normal answer for a file without that metadata
           out
@@ -310,20 +289,12 @@ defmodule Bonfire.Files.LocationMetadata do
 
           nil
         end
-    after
-      left ->
+
+      {:error, :timeout} ->
         warn(
           args,
           "#{name} ran past its timeout on #{subject(args)} and was stopped, so its answer is left out; run with these arguments"
         )
-
-        System.cmd("kill", ["-9", to_string(os_pid)], stderr_to_stdout: true)
-
-        try do
-          Port.close(port)
-        rescue
-          ArgumentError -> :ok
-        end
 
         nil
     end

@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 defmodule Bonfire.Files.Definition do
   @moduledoc """
-  Extension to Waffle.Definition, adding support for checking against media types
-  parsed through magic bytes instead of file extensions, which can be modified by the user.
+  Base for the uploaders: checks media types parsed through magic bytes instead of file extensions, which can be modified by the user.
 
-  You can still use validate/2 and other waffle callbacks.
+  It defines `versions/0` (from `@versions`, `[:default]` unless the uploader sets it), a catch-all `transform/2` returning `:noaction` after the uploader's own clauses, `async/0` and `filename/2`.
   """
 
   @callback allowed_media_types() :: [binary] | :all
@@ -14,7 +13,12 @@ defmodule Bonfire.Files.Definition do
     quote do
       @behaviour Bonfire.Files.Definition
 
-      use Waffle.Definition
+      # TODO: remove, once nothing needs the Waffle callbacks (the compat paths use `Files.legacy_locator/3`)
+      # use Waffle.Definition
+
+      # the uploader's own `@versions` replaces this
+      @versions [:default]
+      @before_compile Bonfire.Files.Definition
 
       use Bonfire.Files.Prepare
 
@@ -27,7 +31,13 @@ defmodule Bonfire.Files.Definition do
       use Bonfire.Common.Localise
       alias Bonfire.Files
 
-      @acl :public_read
+      # TODO: remove, nothing reads it
+      # @acl :public_read
+
+      def async, do: true
+
+      def filename(_version, {file, _scope}),
+        do: Path.basename(file.file_name, Path.extname(file.file_name))
 
       def upload(creator, file, attrs \\ %{}, opts \\ []) do
         Files.upload(__MODULE__, creator, file, attrs, opts)
@@ -42,10 +52,6 @@ defmodule Bonfire.Files.Definition do
 
       def permanent_url(media, version, opts),
         do: Files.permanent_url(__MODULE__, media, version, opts) |> debug("permanent_url")
-
-      # def delete_files(media, opts \\ [])
-      # def delete_files(%Entrepot.Locator{}=media, opts), do: Bonfire.Files.entrepot_storage_apply(:delete, media)
-      # def delete_files(%{path: path}, opts), do: delete({path, opts[:creator_id]}) # for old Waffle uploads
 
       def blurred(media), do: Files.Blurred.blurred(media, definition: __MODULE__)
 
@@ -121,6 +127,15 @@ defmodule Bonfire.Files.Definition do
       end
 
       defoverridable storage_dir: 2
+    end
+  end
+
+  defmacro __before_compile__(_env) do
+    quote do
+      def versions, do: @versions
+
+      # after the uploader's own clauses, so a version or file it has no clause for is left as it is
+      def transform(_version, _file), do: :noaction
     end
   end
 end

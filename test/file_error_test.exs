@@ -40,6 +40,19 @@ defmodule Bonfire.Files.Test.FileErrors do
     end
   end
 
+  describe "missing tool" do
+    test "an upload that needs a tool that is not installed is refused saying so" do
+      # chosen as present, but the executable is not there: what a missing tool looks like once a transformation runs it
+      Process.put([:bonfire_files, :choose_executable, "ffmpeg"], "no_such_ffmpeg_here")
+      path = Path.expand("fixtures/gps/gps.mp4", __DIR__)
+
+      assert {:error, %Bonfire.Fail{message: message}} =
+               Files.upload(VideoUploader, fake_user!(), %{path: path, filename: "gps.mp4"})
+
+      assert message == "A tool needed to process the file is not installed"
+    end
+  end
+
   describe "storage lookup" do
     test "an unknown storage says which ones are available" do
       # `ImageUploader` takes its storages as an `{m, f, a}` tuple, not a keyword list

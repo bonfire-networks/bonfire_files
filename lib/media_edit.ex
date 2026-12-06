@@ -115,8 +115,8 @@ defmodule Bonfire.Files.MediaEdit do
 
     args = Enum.map(args, &if(&1 == :sample, do: sample, else: &1))
 
-    {_out, 0} =
-      Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end) |> Task.await(5_000)
+    # the runner kills the tool at the timeout, which the task did not
+    {:ok, _out} = run_tool(exe, args, timeout: 5_000)
 
     true
   rescue
@@ -126,6 +126,18 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   defp run_probe(_exe, _args, _format), do: false
+
+  # runs a tool through the configured runner, as the versions do, so one that runs past the timeout is killed. The timeout is the one of the versions (`Prepare`) unless given
+  defp run_tool(exe, args, opts \\ []) do
+    runner = Application.get_env(:entrepot, :runner, Entrepot.Runners.SystemCmd)
+
+    opts =
+      Keyword.put_new_lazy(opts, :timeout, fn ->
+        Config.get([:bonfire_files, :version_timeout], 15_000)
+      end)
+
+    runner.run(to_string(exe), args, opts)
+  end
 
   defp choose_executable_config(name) do
     # Config.get([:bonfire_files, :choose_executable, name])
@@ -158,7 +170,7 @@ defmodule Bonfire.Files.MediaEdit do
       stored_ext in @vips_save_exts and choose_executable(:image, "vipsthumbnail") ->
         {:vipsthumbnail,
          fn input, output ->
-           # a list, which `Waffle.Transformations.Convert` passes on as it is: a string would be split on spaces, cutting a path that has one
+           # a list, which `Entrepot.Transform` passes on as it is: a string would be split on spaces, cutting a path that has one
            # `>`: only shrink, so a smaller image keeps its size (as `convert`'s `>` and `Image`'s `resize: :down` below)
            [vips_input(input, ext), "--size", "#{max_size}>", "--linear", "--export-profile"] ++
              ["srgb", "-o", "#{output}#{vips_save_opts(ext, quality)}"]
@@ -166,11 +178,14 @@ defmodule Bonfire.Files.MediaEdit do
 
       choose_executable(:image, "convert") ->
         {:convert,
-         "-strip #{convert_animation_opts(ext)}-thumbnail #{max_size}> -quality #{quality} -limit area 10MB -limit disk 50MB"}
+         ["-strip"] ++
+           convert_animation_opts(ext) ++
+           ["-thumbnail", "#{max_size}>", "-quality", "#{quality}"] ++
+           ["-limit", "area", "10MB", "-limit", "disk", "50MB"]}
 
       true ->
-        fn _version, %{path: filename} = waffle_file ->
-          image_resize_thumbnail(filename, max_size, waffle_file,
+        fn _version, %{path: filename} = file ->
+          image_resize_thumbnail(filename, max_size, file,
             crop: :none,
             resize: :down,
             animated: animated?(ext)
@@ -203,11 +218,13 @@ defmodule Bonfire.Files.MediaEdit do
       choose_executable(:thumbnail, "convert") ->
         # `^>`: fill the square, only shrinking; `-crop` (not `-extent`) never enlarges the canvas of a smaller image
         {:convert,
-         "-strip -thumbnail #{max_size}x#{max_size}^> -gravity center -crop #{max_size}x#{max_size}+0+0 +repage -quality #{quality} -limit area 10MB -limit disk 20MB"}
+         ["-strip", "-thumbnail", "#{max_size}x#{max_size}^>", "-gravity", "center"] ++
+           ["-crop", "#{max_size}x#{max_size}+0+0", "+repage", "-quality", "#{quality}"] ++
+           ["-limit", "area", "10MB", "-limit", "disk", "20MB"]}
 
       true ->
-        fn _version, %{path: filename} = waffle_file ->
-          image_resize_thumbnail(filename, max_size, waffle_file, crop: :attention, resize: :down)
+        fn _version, %{path: filename} = file ->
+          image_resize_thumbnail(filename, max_size, file, crop: :attention, resize: :down)
         end
     end
   end
@@ -238,8 +255,8 @@ defmodule Bonfire.Files.MediaEdit do
 
       # ffmpegthumbnailer can't only shrink, so the frame comes at the video's own size (`-s 0`), then is resized as an image, only shrinking
       ffmpegthumbnailer = choose_executable(:video, "ffmpegthumbnailer") ->
-        {fn _version, %{path: input} = waffle_file ->
-           ffmpegthumbnailer_frame(ffmpegthumbnailer, input, max_size, scrub_opts, waffle_file)
+        {fn _version, %{path: input} = file ->
+           ffmpegthumbnailer_frame(ffmpegthumbnailer, input, max_size, scrub_opts, file)
          end, fn _version, _file -> "jpg" end}
 
       # -t: time to seek to (percentage or absolute time hh:mm:ss) (default: 10)
@@ -256,8 +273,8 @@ defmodule Bonfire.Files.MediaEdit do
         nil
 
       choose_executable(:video, Image.Video) ->
-        {fn _version, %{path: filename} = waffle_file ->
-           video_image_thumbnail(filename, max_size, scrub_opts, waffle_file)
+        {fn _version, %{path: filename} = file ->
+           video_image_thumbnail(filename, max_size, scrub_opts, file)
            |> debug("thumbnail_video_ran")
          end, fn _version, _file -> "jpg" end}
 
@@ -277,21 +294,21 @@ defmodule Bonfire.Files.MediaEdit do
          input,
          max_size,
          scrub_opts,
-         %Waffle.File{} = waffle_file
+         %Entrepot.LocalFile{} = file
        ) do
-    frame = "#{Waffle.File.generate_temporary_path()}.jpg"
+    frame = "#{Entrepot.LocalFile.temp_path()}.jpg"
 
     # a list, so a path with a space in it stays one argument (see `image/3`)
     args = ["-i", input, "-t", "#{scrub_opts[:percent]}", "-s", "0", "-q", "9", "-o", frame]
 
-    with {_, 0} <- System.cmd(to_string(ffmpegthumbnailer), args, stderr_to_stdout: true) do
-      case shrink_frame(frame, max_size, waffle_file) do
-        {:ok, %Waffle.File{path: path}} = resized when path != frame ->
+    with {:ok, _} <- run_tool(ffmpegthumbnailer, args) do
+      case shrink_frame(frame, max_size, file) do
+        {:ok, %Entrepot.LocalFile{path: path}} = resized when path != frame ->
           File.rm(frame)
           resized
 
         _ ->
-          {:ok, %Waffle.File{waffle_file | path: frame, is_tempfile?: true}}
+          {:ok, %Entrepot.LocalFile{file | path: frame, is_tempfile?: true}}
       end
     else
       e ->
@@ -301,35 +318,27 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   # shrinks a video's poster frame with the same tools `image/4` picks (vipsthumbnail, ImageMagick, then the `Image` library), so a host without the `Image` library still shrinks it
-  defp shrink_frame(frame, max_size, %Waffle.File{} = waffle_file) do
+  defp shrink_frame(frame, max_size, %Entrepot.LocalFile{} = file) do
     {max_width, max_height} = width_and_height(max_size)
-    file = %Waffle.File{waffle_file | path: frame, file_name: Path.basename(frame)}
+    frame_file = %Entrepot.LocalFile{file | path: frame, file_name: Path.basename(frame)}
 
-    apply_transform(image(frame, max_width, max_height), file)
+    apply_transform(image(frame, max_width, max_height), frame_file)
   end
 
   @doc """
   Runs a transform on a file, as the `MediaEdit` functions return them (`image/4`, `thumbnail/3`, `heif_to_webp/4`...): `{cmd, args}`, `{cmd, args, ext}`, a 2-arity function (or `{function, _}`), `:noaction` (the file as it is), `:skip` and `nil` (no file). Gives `{:ok, file}` or `{:error, reason}`.
 
-  This is the one place outside the uploaders' `transform/2` callbacks and the version processing that depends on Waffle to run a transform.
+  It runs the transform with `Entrepot.Transform.apply/4`, a tool being available as `choose_executable/2` says.
   """
   def apply_transform(transform, file, version \\ :default)
 
-  def apply_transform(skip, _file, _version) when skip in [:skip, nil], do: {:ok, nil}
+  def apply_transform(nil, _file, _version), do: {:ok, nil}
 
-  def apply_transform(noaction, file, _version) when noaction in [:noaction, {:noaction}],
-    do: {:ok, file}
+  def apply_transform(transform, file, version),
+    do: Entrepot.Transform.apply(transform, file, version, tool_available?: &tool_available?/1)
 
-  def apply_transform(fun, file, version) when is_function(fun, 2), do: fun.(version, file)
-
-  def apply_transform({fun, _}, file, version) when is_function(fun, 2),
-    do: fun.(version, file)
-
-  def apply_transform({cmd, args}, file, _version),
-    do: Waffle.Transformations.Convert.apply(cmd, file, args)
-
-  def apply_transform({cmd, args, ext}, file, _version),
-    do: Waffle.Transformations.Convert.apply(cmd, file, args, ext)
+  @doc "Whether a tool (an executable's name, or a module) is available, as `choose_executable/2` says, so tests can force it on or off."
+  def tool_available?(tool), do: !!choose_executable(:transform, tool)
 
   # a size given as `"WxH"` (as `VideoUploader` does) or as one number for both
   defp width_and_height(size) do
@@ -382,17 +391,9 @@ defmodule Bonfire.Files.MediaEdit do
         # -pix_fmt yuv420p (pixel format) is a trick to reduce the size of a video. Basically, it uses full resolution for brightness and a smaller resolution for color. It is a way to fool a human eye, and you can safely remove this argument if it does not work in your case.
         # -movflags +faststart moves the important information to the beginning of the file. It allows browser to start playing video during downloading.
         # -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" is a way to ensure the produced video will always have an even size (some codecs will only work with sizes like 300x200 and 302x200, but not with 301x200). This option tells FFmpeg to scale the source to the closest even resolution. If your video dimensions were even in the first place, it would not do anything.
-        " -i #{original_path}
-        -map_metadata -1
-        -c:a libopus
-        -c:v librav1e
-        -qp 80
-        -tile-columns 2
-        -tile-rows 2
-        -pix_fmt yuv420p
-        -movflags +faststart
-        -vf scale=trunc(iw/2)*2:trunc(ih/2)*2
-        #{new_path}"
+        ["-i", original_path, "-map_metadata", "-1", "-c:a", "libopus", "-c:v", "librav1e"] ++
+          ["-qp", "80", "-tile-columns", "2", "-tile-rows", "2", "-pix_fmt", "yuv420p"] ++
+          ["-movflags", "+faststart", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", new_path]
       end,
       :mp4
     }
@@ -411,13 +412,14 @@ defmodule Bonfire.Files.MediaEdit do
       choose_executable(:thumbnail_pdf, "pdftocairo") ->
         {:pdftocairo,
          fn original_path, new_path ->
-           " -png -singlefile -scale-to #{max_size} #{original_path} #{String.slice(new_path, 0..-5//1)}"
+           ["-png", "-singlefile", "-scale-to", "#{max_size}", original_path] ++
+             [String.slice(new_path, 0..-5//1)]
          end, :png}
 
       choose_executable(:thumbnail_pdf, "vips") ->
         {:vips,
          fn original_path, new_path ->
-           " copy #{original_path}[n=1,page=1,dpi=144] #{String.slice(new_path, 0..-5//1)}"
+           ["copy", "#{original_path}[n=1,page=1,dpi=144]", String.slice(new_path, 0..-5//1)]
          end, :png}
 
       true ->
@@ -460,11 +462,13 @@ defmodule Bonfire.Files.MediaEdit do
         # `^>` scales to fill, only shrinking, then `-crop` center-crops a bigger image to an exact 3:1 (matches the vips path); unlike `-extent`, it never pads a smaller one out to the box
         # `-background none` keeps PNG transparency rather than flattening it onto white
         {:convert,
-         "-strip -background none -resize #{max_size}^> -gravity center -crop #{max_size}+0+0 +repage -quality #{quality} -limit area 10MB -limit disk 50MB"}
+         ["-strip", "-background", "none", "-resize", "#{max_size}^>", "-gravity", "center"] ++
+           ["-crop", "#{max_size}+0+0", "+repage", "-quality", "#{quality}"] ++
+           ["-limit", "area", "10MB", "-limit", "disk", "50MB"]}
 
       true ->
-        fn _version, %{path: filename} = waffle_file ->
-          image_resize_thumbnail(filename, max_size, waffle_file, crop: :attention, resize: :down)
+        fn _version, %{path: filename} = file ->
+          image_resize_thumbnail(filename, max_size, file, crop: :attention, resize: :down)
         end
     end
   end
@@ -483,16 +487,16 @@ defmodule Bonfire.Files.MediaEdit do
   Where that is not available the SVG is stored as it is in dev only, and refused elsewhere. An SVG that can't be sanitised is refused too.
   """
   def sanitize_svg do
-    fn _version, %Waffle.File{path: path} = waffle_file ->
+    fn _version, %Entrepot.LocalFile{path: path} = file ->
       with {:ok, svg} <- File.read(path),
            {:ok, clean} <- sanitize_svg_binary(svg) do
         if clean == svg do
-          {:ok, waffle_file}
+          {:ok, file}
         else
-          tmp_path = Waffle.File.generate_temporary_path(waffle_file)
+          tmp_path = Entrepot.LocalFile.temp_path(file)
 
           with :ok <- File.write(tmp_path, clean) do
-            {:ok, %Waffle.File{waffle_file | path: tmp_path, is_tempfile?: true}}
+            {:ok, %Entrepot.LocalFile{file | path: tmp_path, is_tempfile?: true}}
           end
         end
       end
@@ -576,21 +580,15 @@ defmodule Bonfire.Files.MediaEdit do
   # one `-strip` per run: the EXIF chunk goes, then the XMP one. The colour profile stays, it has no location
   defp strip_metadata_tool("webp") do
     if webpmux = choose_executable(:strip, "webpmux") do
-      fn _version, %Waffle.File{path: input} = waffle_file ->
+      fn _version, %Entrepot.LocalFile{path: input} = file ->
         # the file keeps the extension of its name
-        without_exif = Waffle.File.generate_temporary_path(waffle_file)
-        output = Waffle.File.generate_temporary_path(waffle_file)
+        without_exif = Entrepot.LocalFile.temp_path(file)
+        output = Entrepot.LocalFile.temp_path(file)
 
-        with {_, 0} <-
-               System.cmd(to_string(webpmux), ["-strip", "exif", "-o", without_exif, input],
-                 stderr_to_stdout: true
-               ),
-             {_, 0} <-
-               System.cmd(to_string(webpmux), ["-strip", "xmp", "-o", output, without_exif],
-                 stderr_to_stdout: true
-               ) do
+        with {:ok, _} <- run_tool(webpmux, ["-strip", "exif", "-o", without_exif, input]),
+             {:ok, _} <- run_tool(webpmux, ["-strip", "xmp", "-o", output, without_exif]) do
           File.rm(without_exif)
-          {:ok, %Waffle.File{waffle_file | path: output, is_tempfile?: true}}
+          {:ok, %Entrepot.LocalFile{file | path: output, is_tempfile?: true}}
         else
           e ->
             File.rm(without_exif)
@@ -668,7 +666,7 @@ defmodule Bonfire.Files.MediaEdit do
         :noaction
 
       _ ->
-        fn _version, _waffle_file ->
+        fn _version, _file ->
           {:error,
            %Bonfire.Fail{
              code: :apng_too_big,
@@ -724,23 +722,23 @@ defmodule Bonfire.Files.MediaEdit do
         end
     end
 
-    fn _version, %{path: input} = waffle_file ->
+    fn _version, %{path: input} = file ->
       converted =
         Enum.find_value(@heif_tools, fn {cmd, executable, _probe} ->
           with true <- !!choose_executable(:image, executable),
-               {:ok, file} <-
-                 apply_transform({cmd, heif_args.(cmd), "webp"}, waffle_file) do
-            file
+               {:ok, converted_file} <-
+                 apply_transform({cmd, heif_args.(cmd), "webp"}, file) do
+            converted_file
           else
             err ->
               debug(err, "could not convert #{format} with #{executable}")
               nil
           end
-        end) || heif_to_webp_with_image_library(input, max_size, waffle_file)
+        end) || heif_to_webp_with_image_library(input, max_size, file)
 
       case converted do
-        %Waffle.File{} = file ->
-          {:ok, %{file | file_name: Path.rootname(waffle_file.file_name) <> ".webp"}}
+        %Entrepot.LocalFile{} = converted_file ->
+          {:ok, %{converted_file | file_name: Path.rootname(file.file_name) <> ".webp"}}
 
         _ ->
           {:error,
@@ -758,7 +756,7 @@ defmodule Bonfire.Files.MediaEdit do
     end
   end
 
-  defp heif_to_webp_with_image_library(input, max_size, waffle_file) do
+  defp heif_to_webp_with_image_library(input, max_size, file) do
     if choose_executable(:image, Image) do
       # in a process of its own: where the library has no decoder for the format, it can exit instead of returning an error
       parent = self()
@@ -769,18 +767,18 @@ defmodule Bonfire.Files.MediaEdit do
           Process.put(:"$callers", [parent | List.wrap(Process.get(:"$callers"))])
 
           result =
-            image_resize_thumbnail(input, max_size, waffle_file,
+            image_resize_thumbnail(input, max_size, file,
               crop: :none,
               resize: :down,
               animated: true,
-              tmp_path: Waffle.File.generate_temporary_path("webp")
+              tmp_path: Entrepot.LocalFile.temp_path("webp")
             )
 
           exit({:converted, result})
         end)
 
       receive do
-        {:DOWN, ^ref, :process, ^pid, {:converted, {:ok, %Waffle.File{} = file}}} ->
+        {:DOWN, ^ref, :process, ^pid, {:converted, {:ok, %Entrepot.LocalFile{} = file}}} ->
           file
 
         {:DOWN, ^ref, :process, ^pid, reason} ->
@@ -797,7 +795,7 @@ defmodule Bonfire.Files.MediaEdit do
   defp vips_input(input, ext), do: if(animated?(ext), do: "#{input}[n=-1]", else: input)
 
   # ImageMagick resizes each frame only once they are all full frames, else the later ones (stored as differences) come out wrong
-  defp convert_animation_opts(ext), do: if(animated?(ext), do: "-coalesce ", else: "")
+  defp convert_animation_opts(ext), do: if(animated?(ext), do: ["-coalesce"], else: [])
 
   # vips JPEG/WebP support a `Q=` save option; PNG/GIF are lossless so only strip metadata
   # (passing `Q=` to PNG would trigger lossy palette quantisation, which we don't want)
@@ -806,7 +804,7 @@ defmodule Bonfire.Files.MediaEdit do
 
   defp vips_save_opts(_ext, _quality), do: "[strip]"
 
-  def video_image_thumbnail(filename, max_size, scrub_opts, waffle_file \\ %Waffle.File{}) do
+  def video_image_thumbnail(filename, max_size, scrub_opts, file \\ %Entrepot.LocalFile{}) do
     filename
     |> debug("thumbnail_video_run")
 
@@ -820,18 +818,18 @@ defmodule Bonfire.Files.MediaEdit do
              frame: frame_to_scrub(fps, frame_count, scrub_opts)
            )
            |> debug("thumbnail_video_image") do
-      temp_thumb = "#{Waffle.File.generate_temporary_path()}.jpg"
+      temp_thumb = "#{Entrepot.LocalFile.temp_path()}.jpg"
 
       image_resize_thumbnail(
         image,
         max_size,
-        waffle_file,
+        file,
         tmp_path: temp_thumb,
         crop: :attention,
         resize: :down
       )
 
-      # image_save_temp_file(image, waffle_file, temp_thumb)
+      # image_save_temp_file(image, file, temp_thumb)
     else
       e ->
         IO.warn(inspect(e))
@@ -869,7 +867,7 @@ defmodule Bonfire.Files.MediaEdit do
     |> debug("thumbnail_video_frame_to_scrub")
   end
 
-  def image_resize_thumbnail(image, max_size, waffle_file \\ %Waffle.File{}, opts) do
+  def image_resize_thumbnail(image, max_size, file \\ %Entrepot.LocalFile{}, opts) do
     # TODO: return a Stream instead of creating a temp file: https://hexdocs.pm/image/Image.html#stream!/2
     # `tmp_path` is where to save, and `animated` whether to keep all the frames: neither is an option of `Image.thumbnail`, which refuses unknown ones
     {animated, opts} = Keyword.pop(opts, :animated, false)
@@ -879,12 +877,12 @@ defmodule Bonfire.Files.MediaEdit do
          {:ok, image} <-
            Image.thumbnail(source, max_size, Keyword.delete(opts, :tmp_path)),
          {:ok, image} <- image_strip_metadata(image, animated) do
-      image_save_temp_file(image, waffle_file, opts[:tmp_path])
+      image_save_temp_file(image, file, opts[:tmp_path])
     else
       false ->
         # TODO: cleanup the uploaded file if we won't be able to process it, to avoid filling up storage with unprocessable files
         if Config.env() == :test and System.get_env("CI") in @yes? do
-          {:ok, waffle_file}
+          {:ok, file}
         else
           {:error,
            %Bonfire.Fail{
@@ -940,13 +938,17 @@ defmodule Bonfire.Files.MediaEdit do
     end
   end
 
-  def image_save_temp_file(image, %Waffle.File{} = waffle_file \\ %Waffle.File{}, tmp_path \\ nil) do
-    tmp_path = tmp_path || Waffle.File.generate_temporary_path(waffle_file.file_name)
+  def image_save_temp_file(
+        image,
+        %Entrepot.LocalFile{} = file \\ %Entrepot.LocalFile{},
+        tmp_path \\ nil
+      ) do
+    tmp_path = tmp_path || Entrepot.LocalFile.temp_path(file.file_name)
 
     with {:ok, _} <-
            Image.write(image, tmp_path, image_save_opts())
            |> debug("thumbnail_video_write") do
-      {:ok, %Waffle.File{waffle_file | path: tmp_path, is_tempfile?: true}}
+      {:ok, %Entrepot.LocalFile{file | path: tmp_path, is_tempfile?: true}}
     else
       e ->
         error(e, "Could not save image")
@@ -1034,7 +1036,8 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   defp vips_header_field(exe, field, path) do
-    with {out, 0} <- System.cmd(exe, ["-f", field, path], stderr_to_stdout: true),
+    # the whole output is parsed, so the runner keeps all of it
+    with {:ok, out} <- run_tool(exe, ["-f", field, path], error_lines: :infinity),
          {number, ""} <- out |> String.trim() |> Integer.parse() do
       number
     else
@@ -1060,9 +1063,8 @@ defmodule Bonfire.Files.MediaEdit do
         |> Mogrify.save(path: final_path)
         |> Map.get(:path)
 
-      choose_executable(:blur, "vips") ->
-        with {_, 0} <-
-               System.cmd("vips", ["resize", path, "#{final_path}", "0.10"]) do
+      vips = choose_executable(:blur, "vips") ->
+        with {:ok, _} <- run_tool(vips, ["resize", path, "#{final_path}", "0.10"]) do
           final_path
         end
 

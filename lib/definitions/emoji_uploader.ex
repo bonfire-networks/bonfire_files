@@ -40,7 +40,8 @@ defmodule Bonfire.Files.EmojiUploader do
       :noaction
   end
 
-  def transform(_, _), do: :noaction
+  # TODO: remove, `Definition` appends this catch-all
+  # def transform(_, _), do: :noaction
 
   @doc "The width and height (in pixels) an emoji is shrunk to fit within."
   def max_size do

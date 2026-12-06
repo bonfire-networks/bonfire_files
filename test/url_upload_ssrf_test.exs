@@ -99,7 +99,7 @@ defmodule Bonfire.Files.UrlUploadSSRFTest do
   test "an `Entrepot.Upload` of a `%URI{}` to a loopback host that is not allowlisted is refused, with no request made",
        %{url: url} do
     # the library fetches through our client only when configured to
-    assert Application.get_env(:entrepot, :uri_fetcher) == {Bonfire.Files, :fetch_body},
+    assert Application.get_env(:entrepot, :uri_fetcher) == Bonfire.Files.UriFetcher,
            "`:entrepot, :uri_fetcher` is #{inspect(Application.get_env(:entrepot, :uri_fetcher))}"
 
     # the same check the fetch goes through, on its own
