@@ -39,6 +39,43 @@ defmodule Bonfire.Files.ExCmdRunnerTest do
            "the sleep process is still running after the timeout"
   end
 
+  describe "when ExCmd ends the stream with {:error, :epipe}" do
+    test "it runs the command again and gives the output of the second run" do
+      calls = patch_stream([{:error, :epipe}, {:exit, {:status, 0}}])
+
+      assert {:ok, "out\n"} = ExCmdRunner.run("any", [], timeout: 5_000)
+      assert Agent.get(calls, & &1) == 2
+    end
+
+    test "a second :epipe is an error result, not a crash" do
+      calls = patch_stream([{:error, :epipe}])
+
+      assert {:error, :epipe} = ExCmdRunner.run("any", [], timeout: 5_000)
+      assert Agent.get(calls, & &1) == 2
+    end
+
+    test "an unknown last element is an error, never output, and is not retried" do
+      calls = patch_stream([:weird])
+
+      assert {:error, {:unexpected_exit_state, :weird}} =
+               ExCmdRunner.run("any", [], timeout: 5_000)
+
+      assert Agent.get(calls, & &1) == 1
+    end
+  end
+
+  # shared mode: the runner's task finds the patch through its $callers
+  defp patch_stream(last_elements) do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Repatch.patch(ExCmd, :stream, [mode: :shared], fn _cmd, _opts ->
+      n = Agent.get_and_update(calls, &{&1, &1 + 1})
+      ["out\n", Enum.at(last_elements, n, List.last(last_elements))]
+    end)
+
+    calls
+  end
+
   defp wait_until_gone(pattern, left) do
     case System.cmd("pgrep", ["-f", pattern]) do
       {_, 1} ->

@@ -13,7 +13,7 @@ defmodule Bonfire.Files.Definition do
     quote do
       @behaviour Bonfire.Files.Definition
 
-      # TODO: remove, once nothing needs the Waffle callbacks (the compat paths use `Files.legacy_locator/3`)
+      # TODO: remove, once nothing needs the Waffle callbacks (the compat paths use `LegacyWaffleHelpers.legacy_locator/3`)
       # use Waffle.Definition
 
       # the uploader's own `@versions` replaces this

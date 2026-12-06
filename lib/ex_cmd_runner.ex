@@ -12,26 +12,58 @@ defmodule Bonfire.Files.ExCmdRunner do
 
   @impl true
   def run(command, args, opts \\ []) do
+    case run_once(command, args, opts) do
+      # the tool exited while ExCmd was still talking to it, and the real status is lost, so run it once more
+      :epipe ->
+        case run_once(command, args, opts) do
+          :epipe -> {:error, :epipe}
+          other -> other
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp run_once(command, args, opts) do
     task = Task.async(fn -> collect(command, args) end)
 
     case Task.yield(task, opts[:timeout] || @default_timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {output, status}} -> Entrepot.Runner.result(output, status, opts)
+      {:ok, {output, status}} when is_binary(output) ->
+        Entrepot.Runner.result(output, status, opts)
+
+      {:ok, :epipe} ->
+        :epipe
+
+      {:ok, {:error, _} = error} ->
+        error
+
       # the task crashed, or was killed
-      {:exit, reason} -> exit(reason)
-      nil -> {:error, :timeout}
+      {:exit, reason} ->
+        exit(reason)
+
+      nil ->
+        {:error, :timeout}
     end
   end
 
   # `ExCmd.stream/2` gives the output in chunks, then `{:exit, {:status, code}}` as the last element
   defp collect(command, args) do
-    {output, status} =
-      [command | args]
-      |> ExCmd.stream(stderr: :redirect_to_stdout)
-      |> Enum.reduce({[], nil}, fn
-        {:exit, {:status, status}}, {output, _} -> {output, status}
-        chunk, {output, status} -> {[output | chunk], status}
-      end)
-
-    {IO.iodata_to_binary(output), status}
+    [command | args]
+    |> ExCmd.stream(stderr: :redirect_to_stdout)
+    |> Enum.reduce({[], nil}, fn
+      {:exit, {:status, status}}, {output, _} -> {output, status}
+      {:error, :epipe}, {output, _} -> {output, :epipe}
+      # anything else that is not output is an unknown exit state
+      other, {output, _} when not is_binary(other) -> {output, {:unexpected, other}}
+      chunk, {output, status} -> {[output | chunk], status}
+    end)
+    |> case do
+      {_output, :epipe} -> :epipe
+      {_output, {:unexpected, other}} -> {:error, {:unexpected_exit_state, other}}
+      # the stream ended with no exit state
+      {_output, nil} -> {:error, {:unexpected_exit_state, nil}}
+      {output, status} -> {IO.iodata_to_binary(output), status}
+    end
   end
 end

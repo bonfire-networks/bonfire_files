@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 defmodule Bonfire.Files.LegacyLocatorTest do
   @moduledoc """
-  `Files.legacy_locator/3` builds the `%Entrepot.Locator{}` of a file Waffle stored: `data/uploads/<creator_id>/<prefix_dir>/<name>.<ext>`, with the extension each version's file had (frozen, so it doesn't depend on the tools installed now).
+  `LegacyWaffleHelpers.legacy_locator/3` builds the `%Entrepot.Locator{}` of a file Waffle stored: `data/uploads/<creator_id>/<prefix_dir>/<name>.<ext>`, with the extension each version's file had (frozen, so it doesn't depend on the tools installed now).
   """
   use Bonfire.DataCase, async: true
   @moduletag :backend
 
-  alias Bonfire.Files
+  alias Bonfire.Files.LegacyWaffleHelpers
   alias Bonfire.Files.Media
 
   alias Bonfire.Files.{
@@ -42,7 +42,8 @@ defmodule Bonfire.Files.LegacyLocatorTest do
       uploader = unquote(uploader)
       media = media(unquote(path_ext))
 
-      assert %Entrepot.Locator{id: id} = Files.legacy_locator(media, uploader, unquote(version))
+      assert %Entrepot.Locator{id: id} =
+               LegacyWaffleHelpers.legacy_locator(media, uploader, unquote(version))
 
       assert id == "data/uploads/#{@creator_id}/#{uploader.prefix_dir()}/abc.#{unquote(ext)}"
 
@@ -56,22 +57,22 @@ defmodule Bonfire.Files.LegacyLocatorTest do
   end
 
   test "a nil version is :default" do
-    assert Files.legacy_locator(media("png"), ImageUploader, nil) ==
-             Files.legacy_locator(media("png"), ImageUploader, :default)
+    assert LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, nil) ==
+             LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, :default)
 
-    refute is_nil(Files.legacy_locator(media("png"), ImageUploader, nil))
+    refute is_nil(LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, nil))
   end
 
   test "the storage is Disk when none is configured" do
     assert %Entrepot.Locator{storage: Entrepot.Storages.Disk} =
-             Files.legacy_locator(media("png"), ImageUploader, :default)
+             LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, :default)
   end
 
   test "the storage is S3 when configured" do
     Process.put([:bonfire_files, :storage], :s3)
 
     assert %Entrepot.Locator{storage: Entrepot.Storages.S3} =
-             Files.legacy_locator(media("png"), ImageUploader, :default)
+             LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, :default)
   end
 
   test "a remote path gives nil" do
@@ -81,16 +82,16 @@ defmodule Bonfire.Files.LegacyLocatorTest do
       path: "https://x.example/a.png"
     }
 
-    assert is_nil(Files.legacy_locator(media, ImageUploader, :default))
+    assert is_nil(LegacyWaffleHelpers.legacy_locator(media, ImageUploader, :default))
   end
 
   test "an unknown version gives nil" do
-    assert is_nil(Files.legacy_locator(media("png"), ImageUploader, :thumbnail))
-    assert is_nil(Files.legacy_locator(media("png"), ImageUploader, :nope))
+    assert is_nil(LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, :thumbnail))
+    assert is_nil(LegacyWaffleHelpers.legacy_locator(media("png"), ImageUploader, :nope))
   end
 
   test "a nil creator_id gives the `_` dir" do
     assert %Entrepot.Locator{id: "data/uploads/_/images/abc.png"} =
-             Files.legacy_locator(media("png", nil), ImageUploader, :default)
+             LegacyWaffleHelpers.legacy_locator(media("png", nil), ImageUploader, :default)
   end
 end

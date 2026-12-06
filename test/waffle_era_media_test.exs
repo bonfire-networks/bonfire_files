@@ -83,7 +83,9 @@ defmodule Bonfire.Files.WaffleEraMediaTest do
   test "the local path of a Waffle-era version with no file on disk is that of the locator" do
     {_creator, media, name, dir} = waffle_era_media(DocumentUploader, "pdf")
     File.write!(Path.join(dir, "#{name}.pdf"), "x")
-    locator = Files.legacy_locator(media, DocumentUploader, :thumbnail)
+
+    locator =
+      Bonfire.Files.LegacyWaffleHelpers.legacy_locator(media, DocumentUploader, :thumbnail)
 
     path = Files.local_path(DocumentUploader, media, :thumbnail)
 

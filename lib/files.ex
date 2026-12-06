@@ -35,6 +35,7 @@ defmodule Bonfire.Files do
 
   alias Bonfire.Files
 
+  alias Bonfire.Files.LegacyWaffleHelpers
   alias Bonfire.Files.Media
 
   alias Bonfire.Common.Utils
@@ -536,19 +537,9 @@ defmodule Bonfire.Files do
         # Only return URL for default version - thumbnail versions don't exist for remote content
         if version in [:default, nil], do: url, else: nil
 
+      # TODO: remove with the compat paths, once the Waffle-era files are migrated
       _ ->
-        # backwards compatibility for Waffle uploads
-        debug(
-          module,
-          "Media not stored with entrepot, fallback to the locator Waffle would have used"
-        )
-
-        # TODO: remove with the compat paths, once the Waffle-era files are migrated
-        # module.url({media.path, %{creator_id: media.creator_id}}, version)
-        case legacy_locator(media, module, version) do
-          %Entrepot.Locator{} = locator -> maybe_cached_entrepot_url(locator, :default, opts)
-          _ -> nil
-        end
+        LegacyWaffleHelpers.url(module, media, version, opts)
     end
   end
 
@@ -598,39 +589,6 @@ defmodule Bonfire.Files do
     nil
   end
 
-  @doc "The `%Entrepot.Locator{}` of a file Waffle stored for `media` (a `path` and no `file`): `storage_dir`, the name, and the extension that version's file had. Nil for a remote `path` or a version the `definition` doesn't have."
-  def legacy_locator(media, definition, version \\ :default)
-
-  def legacy_locator(media, definition, nil), do: legacy_locator(media, definition, :default)
-
-  def legacy_locator(%{path: "http" <> _}, _definition, _version), do: nil
-
-  def legacy_locator(%{path: path} = media, definition, version) when is_binary(path) do
-    # known versions come from the definition, as when the file was stored
-    with true <- version in definition.versions(),
-         ext when is_binary(ext) <- legacy_extension(definition, version, path) do
-      dir = definition.storage_dir(version, {nil, %{creator_id: Map.get(media, :creator_id)}})
-
-      %Entrepot.Locator{
-        id: Path.join(dir, Path.basename(path, Path.extname(path)) <> "." <> ext),
-        storage: Bonfire.Files.CapsuleIntegration.Attacher.storages(nil, definition)[:store]
-      }
-    else
-      _ -> nil
-    end
-  end
-
-  def legacy_locator(_media, _definition, _version), do: nil
-
-  # the extension each version's file had under Waffle, frozen so the id doesn't depend on the tools installed now
-  defp legacy_extension(Bonfire.Files.DocumentUploader, :thumbnail, _path), do: "png"
-  defp legacy_extension(Bonfire.Files.VideoUploader, :thumbnail, _path), do: "jpg"
-
-  defp legacy_extension(_definition, :default, path),
-    do: path |> Path.extname() |> String.trim_leading(".")
-
-  defp legacy_extension(_definition, _version, _path), do: nil
-
   def local_path(module \\ nil, media, version \\ :default)
 
   def local_path(_module, %{file: %Entrepot.Locator{id: id} = locator}, version)
@@ -640,15 +598,9 @@ defmodule Bonfire.Files do
   def local_path(_module, %Entrepot.Locator{id: id} = locator, version) when is_binary(id),
     do: entrepot_storage_apply(:path, locator, version, [])
 
-  def local_path(module, %Media{} = media, version) when is_atom(module) and not is_nil(module) do
-    # TODO: remove with the compat paths, once the Waffle-era files are migrated. The old body called `module.path/2`, which nothing defines
-    # module.path({media.path, %{creator_id: media.creator_id}}, version)
-    case legacy_locator(media, module, version) do
-      # the locator is already that version's file, so it is read as the default
-      %Entrepot.Locator{} = locator -> local_path(nil, locator, :default)
-      _ -> nil
-    end
-  end
+  # TODO: remove with the compat paths, once the Waffle-era files are migrated
+  def local_path(module, %Media{} = media, version) when is_atom(module) and not is_nil(module),
+    do: LegacyWaffleHelpers.local_path(module, media, version)
 
   def local_path(module, media_id, version)
       when is_binary(media_id) and is_atom(module) do
@@ -774,39 +726,14 @@ defmodule Bonfire.Files do
     result
   end
 
-  defp delete_version_keys(module) when is_atom(module) and not is_nil(module) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :versions, 0),
-      do: module.versions() -- [:default],
-      else: []
-  end
-
-  defp delete_version_keys(_), do: []
-
-  # a Media straight after insert holds `:module`, one loaded from the DB holds "module"
-  defp media_module(%{metadata: %{} = metadata}) do
-    case Types.maybe_to_atom(metadata["module"] || metadata[:module]) do
-      module when is_atom(module) and not is_nil(module) -> module
-      _ -> nil
-    end
-  end
-
-  defp media_module(_), do: nil
-
   # a bare locator has no module, so only its own file goes
   defp do_delete_files(_module, %Entrepot.Locator{id: id} = locator, opts) when is_binary(id),
     do: entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
 
+  # TODO: remove with the compat paths, once the Waffle-era files are migrated
   defp do_delete_files(module, %Media{} = media, opts)
-       when is_atom(module) and not is_nil(module) do
-    # TODO: remove with the compat paths, once the Waffle-era files are migrated
-    for version <- module.versions(),
-        %Entrepot.Locator{} = locator <- [legacy_locator(media, module, version)] do
-      # a version that was never stored is not an error, as with Waffle
-      entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
-    end
-
-    :ok
-  end
+       when is_atom(module) and not is_nil(module),
+       do: LegacyWaffleHelpers.delete_files(module, media, opts)
 
   # for old Waffle files, replaced by the above
   # defp do_delete_files(module, %Media{} = media, _opts)
@@ -833,6 +760,25 @@ defmodule Bonfire.Files do
   end
 
   defp do_delete_files(_, _, _), do: nil
+
+  defp delete_version_keys(module) when is_atom(module) and not is_nil(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :versions, 0),
+      do: module.versions() -- [:default],
+      else: []
+  end
+
+  defp delete_version_keys(_), do: []
+
+  # a Media straight after insert holds `:module`, one loaded from the DB holds "module"
+  @doc false
+  def media_module(%{metadata: %{} = metadata}) do
+    case Types.maybe_to_atom(metadata["module"] || metadata[:module]) do
+      module when is_atom(module) and not is_nil(module) -> module
+      _ -> nil
+    end
+  end
+
+  def media_module(_), do: nil
 
   def redirect_entrepot_url(path, storage \\ nil) do
     "/files/redir/#{entrepot_storage_name(storage)}/#{path}"
@@ -980,10 +926,12 @@ defmodule Bonfire.Files do
 
   defp entrepot_storage_name(_), do: default_storage_name()
 
-  defp entrepot_storage_apply(fun, locator, version \\ nil, opts)
+  # public only so `LegacyWaffleHelpers.delete_files/3` can call it
+  @doc false
+  def entrepot_storage_apply(fun, locator, version \\ nil, opts)
 
-  defp entrepot_storage_apply(fun, %{storage: storage} = locator, version, opts)
-       when is_binary(storage) do
+  def entrepot_storage_apply(fun, %{storage: storage} = locator, version, opts)
+      when is_binary(storage) do
     case storage
          # backward compatibility
          |> String.replace("Capsule", "Entrepot")
@@ -999,21 +947,21 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp entrepot_storage_apply(fun, %Entrepot.Locator{id: id, storage: storage}, version, opts)
-       when (is_nil(version) or version == :default) and
-              is_atom(storage) and not is_nil(storage) do
+  def entrepot_storage_apply(fun, %Entrepot.Locator{id: id, storage: storage}, version, opts)
+      when (is_nil(version) or version == :default) and
+             is_atom(storage) and not is_nil(storage) do
     info(storage, "storage module")
 
     maybe_apply_or_redirect_entrepot(storage, fun, id, opts)
   end
 
-  defp entrepot_storage_apply(
-         fun,
-         %Entrepot.Locator{id: _id, storage: storage, metadata: %{} = metadata},
-         version,
-         opts
-       )
-       when is_atom(storage) and not is_nil(storage) do
+  def entrepot_storage_apply(
+        fun,
+        %Entrepot.Locator{id: _id, storage: storage, metadata: %{} = metadata},
+        version,
+        opts
+      )
+      when is_atom(storage) and not is_nil(storage) do
     info(storage, "storage module")
 
     case metadata
