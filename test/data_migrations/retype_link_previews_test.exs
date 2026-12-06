@@ -63,7 +63,20 @@ defmodule Bonfire.Files.DataMigrations.RetypeLinkPreviewsTest do
        "link"},
     odd_type:
       {"https://example.org/campaign", "gofundme:campaign",
-       %{"facebook" => %{"type" => "gofundme:campaign"}}, "link"}
+       %{"facebook" => %{"type" => "gofundme:campaign"}}, "link"},
+    # an Open Graph player with its own properties (`og:video:secure_url`…) is a map, not a URL
+    structured_player:
+      {"https://ads.example.com/ad/1", "video.other",
+       %{
+         "facebook" => %{
+           "type" => "video.other",
+           "video" => %{
+             "secure_url" => "https://videos-cdn.example.com/ad/1.mp4",
+             "type" => "video/mp4",
+             "url" => "https://videos-cdn.example.com/ad/1.mp4"
+           }
+         }
+       }, "video/embed"}
   ]
 
   # media the backfill leaves alone: a file, a remote file of unknown type, and a preview already typed

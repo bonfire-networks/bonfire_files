@@ -194,6 +194,31 @@ defmodule Bonfire.Files.LinkTypeTest do
            }) == "video/embed"
   end
 
+  # Unfurl nests `og:video:secure_url`, `og:video:type`… under `og:video`, which then becomes a map
+  test "a video page whose Open Graph player has its own properties is a video embed" do
+    assert Files.link_type("https://ads.example.com/ad/1", %{
+             facebook: %{
+               "type" => "video.other",
+               "video" => %{
+                 "height" => "720",
+                 "secure_url" => "https://videos-cdn.example.com/ad/1.mp4",
+                 "type" => "video/mp4",
+                 "url" => "https://videos-cdn.example.com/ad/1.mp4",
+                 "width" => "1280"
+               }
+             }
+           }) == "video/embed"
+  end
+
+  test "a video page whose Open Graph player with its own properties has no https URL is a link" do
+    assert Files.link_type("https://films.example.com/film/1", %{
+             facebook: %{
+               "type" => "video.movie",
+               "video" => %{"url" => "http://films.example.com/film/1.mp4", "type" => "video/mp4"}
+             }
+           }) == "link"
+  end
+
   test "a link on a document host is a document embed, and one under it too" do
     for url <- [
           "https://www.scribd.com/document/123/a-report",

@@ -500,10 +500,26 @@ defmodule Bonfire.Files.Media do
 
   def og_video_player?(%{} = metadata) do
     String.starts_with?(e(metadata, "facebook", "type", nil) || "", "video") and
-      String.starts_with?(to_string(e(metadata, "facebook", "video", nil) || ""), "https://")
+      String.starts_with?(og_video_url(metadata) || "", "https://")
   end
 
   def og_video_player?(_), do: false
+
+  @doc "A link's Open Graph `og:video` URL, from its media or metadata. Unfurl gives a plain URL, or a map when the page sets `og:video:secure_url`, `og:video:type`… (the https `secure_url` first), or a list when it sets several."
+  def og_video_url(%{metadata: metadata}), do: og_video_url(metadata)
+
+  def og_video_url(%{} = metadata),
+    do: og_video_url_value(e(metadata, "facebook", "video", nil))
+
+  def og_video_url(_), do: nil
+
+  defp og_video_url_value(url) when is_binary(url), do: url
+
+  defp og_video_url_value(%{} = video),
+    do: og_video_url_value(video["secure_url"]) || og_video_url_value(video["url"])
+
+  defp og_video_url_value([first | _]), do: og_video_url_value(first)
+  defp og_video_url_value(_), do: nil
 
   @doc """
   URL of the cover image for a media, resolved from the metadata we fetched for it.
@@ -1278,7 +1294,7 @@ defmodule Bonfire.Files.Media do
        not Bonfire.Common.URIs.url_only?(String.replace(title, ~r/^\s*(RE:\s*)+/i, ""))) or
       not is_nil(
         description(meta) || metadata_image_url(%{metadata: meta}) ||
-          e(meta, "facebook", "video", nil) || e(meta, "twitter", "player", nil) ||
+          og_video_url(meta) || e(meta, "twitter", "player", nil) ||
           e(meta, "oembed", "html", nil)
       )
   end
