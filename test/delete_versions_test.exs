@@ -3,7 +3,7 @@ defmodule Bonfire.Files.DeleteVersionsTest do
   @moduledoc """
   Deleting the files of a media deletes its default file and each of its version files (eg. its thumbnail).
   """
-  use Bonfire.DataCase, async: true
+  use Bonfire.DataCase, async: false
   @moduletag :backend
 
   import Bonfire.Files.Simulation
@@ -45,6 +45,103 @@ defmodule Bonfire.Files.DeleteVersionsTest do
 
       # without the stored locator, the URL comes from the module the metadata names
       assert is_binary(Files.remote_url(nil, %{media | file: nil}))
+    end
+  end
+
+  describe "rows of remote attachments, filled with their files" do
+    import Bonfire.Files.RemoteTestServers
+
+    defp link_to(me, uri) do
+      url = URI.to_string(uri)
+
+      assert {:ok, row} =
+               Files.save_url_as_media(
+                 me,
+                 url,
+                 %{media_type: "image/png", client_name: url},
+                 ImageUploader
+               )
+
+      row
+    end
+
+    setup do
+      use_real_http_adapter()
+      me = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
+      png = File.read!(Bonfire.Files.Simulation.icon_file().path)
+      {:ok, me: me, uri: static_server(:s, "image/png", png)}
+    end
+
+    test "deleting the row deletes its stored file", %{me: me, uri: uri} do
+      row = link_to(me, uri)
+      assert {:ok, filled} = Files.cache_remote(row)
+      assert [_] = stored_files(me)
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, filled, skip_boundary_check: true)
+      assert [] = stored_files(me)
+    end
+
+    test "two URLs with the same bytes share one stored file: it goes with the last row", %{
+      me: me,
+      uri: uri
+    } do
+      first = link_to(me, uri)
+      second = link_to(me, %{uri | path: "/other.png"})
+      assert {:ok, first} = Files.cache_remote(first)
+      assert {:ok, second} = Files.cache_remote(second)
+      assert first.file.id == second.file.id
+      assert [_] = stored_files(me)
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, first, skip_boundary_check: true)
+      assert [_] = stored_files(me)
+      assert File.exists?(Files.local_path(ImageUploader, second))
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, second, skip_boundary_check: true)
+      assert [] = stored_files(me)
+    end
+
+    test "a row that a later public post also attaches survives the message's deletion, and goes with the post's",
+         %{me: me, uri: uri} do
+      other = fake_user!()
+      row = link_to(me, uri)
+      assert {:ok, row} = Files.cache_remote(row)
+      assert [_] = stored_files(me)
+
+      {:ok, message} =
+        Bonfire.Messages.send(
+          me,
+          %{post_content: %{html_body: "a picture for you"}, uploaded_media: [row]},
+          [other.id]
+        )
+
+      post =
+        Bonfire.Posts.Fake.fake_post!(me, "public", %{
+          post_content: %{html_body: "the same picture, in public"},
+          uploaded_media: [row]
+        })
+
+      assert Media.attached_elsewhere?(row, message)
+      assert Media.attached_elsewhere?(row, post)
+
+      assert {:ok, _} = Bonfire.Social.Objects.delete(message, current_user: me)
+
+      assert {:ok, %Media{}} = Media.one(id: row.id)
+      assert [_] = stored_files(me)
+      assert File.exists?(Files.local_path(ImageUploader, row))
+      assert Media.attached_elsewhere?(row, nil)
+
+      assert {:ok, _} = Bonfire.Social.Objects.delete(post, current_user: me)
+
+      assert {:error, :not_found} = Media.one(id: row.id)
+      assert [] = stored_files(me)
+    end
+
+    test "control: deleting a row that is still a link touches no storage", %{me: me, uri: uri} do
+      row = link_to(me, uri)
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, row, skip_boundary_check: true)
+      assert [] = stored_files(me)
     end
   end
 

@@ -86,6 +86,83 @@ defmodule Bonfire.Files.UrlUploadChecksTest do
     assert temp_files() -- before == []
   end
 
+  describe "the location check" do
+    @gps_pdf File.read!(Path.expand("fixtures/gps/gps.pdf", __DIR__))
+
+    if System.find_executable("exiftool") do
+      test "a PDF with a location is refused, unless the caller skips the location check", %{
+        me: me
+      } do
+        uri = static_server(:s, "application/pdf", @gps_pdf)
+        url = URI.to_string(uri)
+        opts = [skip_fetching_remote: false]
+
+        assert {:error, %Bonfire.Fail{code: :location_metadata}} =
+                 Files.upload(Files.DocumentUploader, me, url, %{}, opts)
+
+        assert {:ok, media} =
+                 Files.upload(
+                   Files.DocumentUploader,
+                   me,
+                   url,
+                   %{},
+                   [skip_location_check: true] ++ opts
+                 )
+
+        assert media.file
+      end
+
+      test "an image with a location is still stripped by its own transform when the check is skipped",
+           %{me: me} do
+        on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
+        gps_jpg = File.read!(Path.expand("fixtures/gps/gps.jpg", __DIR__))
+        uri = static_server(:s, "image/jpeg", gps_jpg)
+
+        assert gps_tags(Path.expand("fixtures/gps/gps.jpg", __DIR__)) != [],
+               "control: the fixture carries a location"
+
+        assert {:ok, media} =
+                 Files.upload(ImageUploader, me, URI.to_string(uri), %{},
+                   skip_fetching_remote: false,
+                   skip_location_check: true
+                 )
+
+        assert media.file
+
+        stored =
+          Path.wildcard("data/uploads/#{me.id}/**/*") |> Enum.filter(&File.regular?/1)
+
+        assert stored != []
+        for path <- stored, do: assert(gps_tags(path) == [], "#{path} keeps a location")
+      end
+
+      defp gps_tags(path) do
+        {out, _} =
+          System.cmd("exiftool", ["-a", "-G1", "-s", "-ee", path], stderr_to_stdout: true)
+
+        out
+        |> String.split("\n", trim: true)
+        # the `System` group has the file's own name, whose random id can spell "GPS"
+        |> Enum.reject(&String.starts_with?(&1, "[System]"))
+        |> Enum.filter(&(&1 =~ ~r/GPS|Location|Coordinates/i))
+      end
+    end
+  end
+
+  describe "a declared size" do
+    alias Bonfire.Files.RemoteChecks
+
+    test "over the maximum is refused, at or under it passes, and anything else passes" do
+      assert {:error, %Bonfire.Fail{code: :file_too_large}} =
+               RemoteChecks.check_declared_size(10, 5)
+
+      assert :ok = RemoteChecks.check_declared_size(5, 5)
+      assert :ok = RemoteChecks.check_declared_size("10", 5)
+      assert :ok = RemoteChecks.check_declared_size(nil, 5)
+      assert :ok = RemoteChecks.check_declared_size(10, :all)
+    end
+  end
+
   test "an URL that cannot be fetched is still the generic error", %{me: me} do
     uri =
       start(fn conn -> Plug.Conn.resp(conn, 404, "no") end)

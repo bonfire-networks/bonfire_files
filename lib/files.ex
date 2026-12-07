@@ -61,7 +61,8 @@ defmodule Bonfire.Files do
 
   def upload(module, context, "http" <> _ = url, attrs, opts) do
     # Check if this URL already exists as media to avoid duplicates
-    case Bonfire.Files.Media.get_by_url(url) do
+    # only a row stored by the same definition is reused (or one with nothing stored): see `Media.reusable?/2`
+    case Bonfire.Files.Media.get_by_url(url, module) do
       {:ok, existing_media} ->
         # URL already exists, return existing media unless force update is requested
         if opts[:update_existing] == :force do
@@ -101,27 +102,64 @@ defmodule Bonfire.Files do
         |> Map.put(:url, url)
       )
     else
-      # the file is fetched through `Bonfire.Common.HTTP`, which refuses a private or loopback host (unless allowlisted in `:ssrf_allow_hosts`) on every hop, and caps the body size. Waffle then only ever gets a local file, and never fetches a remote URL itself.
-      case download_to_tmp(url, module) do
-        {:ok, tmp_path} ->
-          try do
-            maybe_do_upload(module, context, tmp_path, put_source_url(attrs, url), opts)
-          after
-            File.rm(tmp_path)
-          end
-
-        # a refusal made on the way (the type, the size, the pixels of an image) is what the person is told, not that the URL cannot be fetched
-        {:error, %Bonfire.Fail{}} = refusal ->
-          refusal
-
-        {:error, message} = refusal when is_binary(message) ->
-          refusal
-
-        {:error, reason} ->
-          error(reason, l("This URL cannot be fetched."))
-      end
+      download_and_upload(module, context, url, attrs, opts)
     end
   end
+
+  # the file is fetched through `Bonfire.Common.HTTP`, which refuses a private or loopback host (unless allowlisted in `:ssrf_allow_hosts`) on every hop, and caps the body size. Waffle then only ever gets a local file, and never fetches a remote URL itself.
+  defp download_and_upload(module, context, url, attrs, opts) do
+    case download_to_tmp(url, module) do
+      {:ok, tmp_path} ->
+        try do
+          maybe_do_upload(module, context, tmp_path, put_source_url(attrs, url), opts)
+        after
+          File.rm(tmp_path)
+        end
+
+      # a refusal made on the way (the type, the size, the pixels of an image) is what the person is told, not that the URL cannot be fetched
+      {:error, %Bonfire.Fail{}} = refusal ->
+        refusal
+
+      {:error, message} = refusal when is_binary(message) ->
+        refusal
+
+      {:error, reason} ->
+        error(reason, l("This URL cannot be fetched."))
+    end
+  end
+
+  # TODO: expiring signed URLs for local files, shared with the RMS signed path
+  @doc """
+  Stores the file of a remote attachment on its own row: a row made as a link to its origin (`path` is the `http` URL, nothing stored) gets the downloaded and processed file, and keeps its id, so everything that points at the row shows the stored copy.
+
+  The definition is the one the declared `media_type` gives, as when the row was made. A size the attachment declared (`metadata["size"]`) over that definition's limit is refused before any request, and the location of the file is not checked. Returns `{:ok, media}`, or `{:error, reason}` with the row as it was.
+  """
+  def cache_remote(media, opts \\ [])
+
+  def cache_remote(%Media{file: file} = media, _opts) when not is_nil(file), do: {:ok, media}
+
+  def cache_remote(%Media{path: "http" <> _ = url} = media, opts) do
+    with module when is_atom(module) and not is_nil(module) <-
+           definition_module(%{media_type: media.media_type}),
+         :ok <-
+           Files.RemoteChecks.check_declared_size(
+             e(media.metadata, "size", nil),
+             Files.RemoteChecks.max_file_size(module)
+           ) do
+      download_and_upload(
+        module,
+        media.creator_id,
+        url,
+        %{client_name: url, fill: media},
+        [skip_location_check: true] ++ opts
+      )
+    else
+      {:error, _} = refusal -> refusal
+      other -> error(other, "No definition for this media type")
+    end
+  end
+
+  def cache_remote(other, _opts), do: error(other, "Not a link to a remote file")
 
   # a downloaded file's `path` is its storage locator, so the URL it came from is recorded in `metadata["urls"]` (as for link previews), where `Media.get_by_url/1` finds it
   defp put_source_url(attrs, url) do
@@ -163,7 +201,8 @@ defmodule Bonfire.Files do
     opts = Utils.to_options(opts)
     debug(attrs, "uploads attrs")
     debug(upload_filename, "upload_filename")
-    id = Needle.UID.generate(Bonfire.Files.Media)
+    # a row to fill (`cache_remote/2`) keeps its own id, which names the stored file
+    id = e(attrs, :fill, :id, nil) || Needle.UID.generate(Bonfire.Files.Media)
 
     client_extension = file_extension(e(attrs, :client_name, nil) || upload_filename)
 
@@ -197,7 +236,12 @@ defmodule Bonfire.Files do
              opts
            ),
          # whatever the transformations left of the file (nothing for a PDF, or a video or GIF with no tool to strip it) must carry no location. A reused file passed this when it was stored
-         :ok <- refuse_location_metadata_unless_reused(new_paths, file.path) do
+         # `skip_location_check: true` (the local cache of remote media: the file is not the user's own upload) stores what the transformations left
+         :ok <-
+           if(opts[:skip_location_check] == true,
+             do: :ok,
+             else: refuse_location_metadata_unless_reused(new_paths, file.path)
+           ) do
       insert_upload(context, file, file_info, attrs, id, module, new_paths)
     else
       # a version that failed: a refusal made by its transformation, or what it failed with (a missing tool, a tool's error, a timeout)
@@ -513,6 +557,11 @@ defmodule Bonfire.Files do
     attach_media(creator, media, object)
 
     media
+  end
+
+  # the file goes on the row it was fetched for, rather than on a new one
+  defp insert(creator, file, file_info, %{fill: %Media{} = media} = attrs) do
+    Media.update_file(creator, media, file, file_info, Map.delete(attrs, :fill))
   end
 
   defp insert(creator, file, file_info, attrs) do

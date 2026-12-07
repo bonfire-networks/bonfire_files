@@ -94,6 +94,35 @@ defmodule Bonfire.Files.UploadRedirectTest do
     assert conn.status == 404
   end
 
+  # a remote attachment's row, once its file is stored, is served as a local upload is
+  test "a hotlink row filled with its file is served by the route local uploads use", %{me: me} do
+    import Bonfire.Files.RemoteTestServers
+    use_real_http_adapter()
+
+    png = File.read!(Path.expand("fixtures/150.png", __DIR__))
+    origin = URI.to_string(static_server(:s, "image/png", png))
+
+    {:ok, hotlink} =
+      Files.save_url_as_media(
+        me,
+        origin,
+        %{media_type: "image/png", client_name: origin},
+        ImageUploader
+      )
+
+    assert {:ok, _} = Files.cache_remote(hotlink)
+    assert {:ok, filled} = Files.Media.one(id: hotlink.id)
+    local = Files.local_path(ImageUploader, filled)
+    on_exit(fn -> local && File.rm(local) end)
+
+    conn = get(build_conn(), URI.parse(Files.inline_url(filled)).path)
+
+    assert conn.status == 302
+    assert location(conn) =~ "/data/uploads/"
+    assert File.exists?(local)
+    assert File.stat!(local).size == filled.size
+  end
+
   test "a path that climbs out of its storage is not found" do
     Process.put([:bonfire_files, :redir_storages], %{"blog" => {:alias, "local"}})
 

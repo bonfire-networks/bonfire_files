@@ -73,6 +73,63 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
     assert hits() == 2
   end
 
+  describe "a row is reused only when its definition matches" do
+    alias Bonfire.Files.{EmojiUploader, ImageUploader, Media}
+
+    defp upload_as(me, uri, module),
+      do: Files.upload(module, me, URI.to_string(uri), %{}, skip_fetching_remote: false)
+
+    test "the same URL under two definitions makes two rows, and each is found again by its own",
+         %{me: me, uri: uri} do
+      assert {:ok, image} = upload_as(me, uri, ImageUploader)
+      assert {:ok, emoji} = upload_as(me, uri, EmojiUploader)
+
+      refute emoji.id == image.id
+      assert hits() == 2
+
+      assert {:ok, again_image} = upload_as(me, uri, ImageUploader)
+      assert {:ok, again_emoji} = upload_as(me, uri, EmojiUploader)
+
+      assert again_image.id == image.id
+      assert again_emoji.id == emoji.id
+      assert hits() == 0
+    end
+
+    test "the same URL under the same definition is one row and one hit", %{me: me, uri: uri} do
+      assert {:ok, first} = upload_as(me, uri, ImageUploader)
+      assert {:ok, second} = upload_as(me, uri, ImageUploader)
+
+      assert second.id == first.id
+      assert hits() == 1
+    end
+
+    test "a hotlink row is reused under any definition", %{me: me} do
+      url = "https://example.com/hotlink-reuse.png"
+
+      assert {:ok, hotlink} =
+               Files.upload(ImageUploader, me, url, %{}, skip_fetching_remote: true)
+
+      assert {:ok, same} = Files.upload(EmojiUploader, me, url, %{}, skip_fetching_remote: true)
+      assert same.id == hotlink.id
+    end
+
+    test "reusable?/2", %{me: me, uri: uri} do
+      assert {:ok, hotlink} =
+               Files.upload(ImageUploader, me, "https://example.com/r.png", %{},
+                 skip_fetching_remote: true
+               )
+
+      assert {:ok, image} = upload_as(me, uri, ImageUploader)
+      assert {:ok, image} = Media.one(id: image.id)
+
+      assert Media.reusable?(hotlink, EmojiUploader)
+      assert Media.reusable?(image, ImageUploader)
+      refute Media.reusable?(image, EmojiUploader)
+      # the definition is chosen after the download: any row may be returned
+      assert Media.reusable?(image, nil)
+    end
+  end
+
   test "control: with skip_fetching_remote the same URL still returns the same media", %{me: me} do
     url = "https://example.com/dedupe-control.png"
 

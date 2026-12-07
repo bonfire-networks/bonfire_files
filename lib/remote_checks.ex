@@ -130,8 +130,12 @@ defmodule Bonfire.Files.RemoteChecks do
   defp header(headers, name),
     do: Enum.find_value(headers, fn {key, value} -> String.downcase(key) == name && value end)
 
-  @doc "Refuses a response whose `content-length` header is over `max` bytes (a number, or `:all` for no limit). A length that is missing or is not a number passes: the size counted as the body arrives is the real limit."
-  def check_declared_size(headers, max) when is_number(max) do
+  @doc "Refuses a size declared over `max` bytes (a number, or `:all` for no limit): a number, as an attachment declares its size, or the response headers' `content-length`. A length that is missing or is not a number passes: the size counted as the body arrives is the real limit."
+  def check_declared_size(size, max) when is_number(size) and is_number(max) do
+    if size > max, do: {:error, Files.file_too_large(max)}, else: :ok
+  end
+
+  def check_declared_size(headers, max) when is_list(headers) and is_number(max) do
     with value when is_binary(value) <- header(headers, "content-length"),
          {length, _} when length > max <- Integer.parse(value) do
       {:error, Files.file_too_large(max)}

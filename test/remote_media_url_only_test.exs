@@ -51,6 +51,49 @@ defmodule Bonfire.Files.RemoteMediaUrlOnlyTest do
     end
   end
 
+  describe "a hotlink row filled with its file (guard: no resolver is needed)" do
+    import Bonfire.Files.RemoteTestServers
+
+    @png File.read!(Bonfire.Files.Simulation.icon_file().path)
+
+    defp urls(media) do
+      %{
+        media_url: Bonfire.Common.Media.media_url(media),
+        remote_url: Files.remote_url(nil, media),
+        masto: Bonfire.API.MastoCompat.Mappers.MediaAttachment.from_media(media)["url"]
+      }
+    end
+
+    test "every place that gives a URL gives the origin's before, and the stored file's after",
+         %{me: me} do
+      use_real_http_adapter()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
+      origin = URI.to_string(static_server(:s, "image/png", @png))
+
+      assert {:ok, hotlink} =
+               Files.save_url_as_media(
+                 me,
+                 origin,
+                 %{media_type: "image/png", client_name: origin},
+                 Files.ImageUploader
+               )
+
+      assert %{media_url: ^origin, remote_url: ^origin, masto: ^origin} = urls(hotlink)
+
+      assert {:ok, _} = Files.cache_remote(hotlink)
+      assert {:ok, filled} = Media.one(id: hotlink.id)
+
+      stored = urls(filled)
+      assert Enum.all?(Map.values(stored), &(is_binary(&1) and &1 != origin))
+      # they may differ in whether the host is spelled out, not in the file
+      assert stored
+             |> Map.values()
+             |> Enum.map(&URI.parse(&1).path)
+             |> Enum.uniq()
+             |> length() == 1
+    end
+  end
+
   test "save_url_as_media refuses anything but an http(s) url", %{me: me} do
     assert {:ok, %Media{path: @remote}} = Files.save_url_as_media(me, @remote)
 

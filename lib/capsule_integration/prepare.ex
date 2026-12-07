@@ -70,7 +70,8 @@ defmodule Bonfire.Files.Prepare do
     end
   end
 
-  defp version_timeout(definition) do
+  @doc "The time one version of this definition may take, in milliseconds: its own `transform_timeout/0`, or the `:version_timeout` config."
+  def version_timeout(definition) do
     # the runner set in the config (`Bonfire.Files.ExCmdRunner`) kills a command that runs past this
     Utils.maybe_apply(definition, :transform_timeout, [],
       fallback_fun: fn -> Config.get([:bonfire_files, :version_timeout], 15_000) end

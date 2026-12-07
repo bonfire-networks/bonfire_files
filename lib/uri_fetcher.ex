@@ -32,6 +32,14 @@ defmodule Bonfire.Files.UriFetcher do
     base + ceil(max_size * 1_000 / min_rate)
   end
 
+  @doc "The most any fetch can take, in milliseconds: `deadline/1` for the largest file of any definition."
+  def longest_deadline do
+    nil |> cap() |> deadline()
+  end
+
+  @doc "The most bytes a fetch for this definition reads: its max file size (the largest of all definitions for `nil`), within the global body limit."
+  def cap(definition), do: definition |> RemoteChecks.max_file_size() |> body_cap()
+
   @doc """
   Downloads `uri` to the file at `path`, as far as its checks allow, and returns `{:ok, path}`, or `{:error, reason}` with no file left.
 
@@ -48,7 +56,7 @@ defmodule Bonfire.Files.UriFetcher do
   These checks save bandwidth and time and do not replace those on the whole file once it is downloaded, as a server can say anything in its headers.
   """
   def fetch_to_file(%URI{} = uri, path, definition) when is_binary(path) do
-    cap = definition |> RemoteChecks.max_file_size() |> body_cap()
+    cap = cap(definition)
     total = deadline(cap)
     started = System.monotonic_time(:millisecond)
 

@@ -106,6 +106,46 @@ defmodule Bonfire.Files.Media do
     |> Bonfire.Files.CapsuleIntegration.Attacher.upload(:file, attrs)
   end
 
+  @doc """
+  Puts a stored file on a row that has none (a link to a remote file), as `insert/4` does for a new row: `attrs[:file]` is what was stored (or the locator of a file already stored), `file_info` is what is known of it. The row keeps its id and its metadata (the file's is merged over it, so a width the attachment declared does not sit beside the measured one), its `media_type` and `size` become those of what was stored, and its `path` the storage locator.
+  """
+  def update_file(creator, %Media{} = media, %{path: _}, file_info, attrs) do
+    metadata =
+      Map.merge(
+        string_keys(media.metadata),
+        Map.merge(Map.get(attrs, :metadata) || %{}, file_info || %{})
+        |> Map.drop([:id, :size, :media_type])
+        |> Enums.filter_empty(%{})
+        |> string_keys()
+      )
+
+    # no `path` is given: `changeset/3` takes it from the stored file (the row's own is the origin URL, which must not stay)
+    attrs =
+      attrs
+      |> Map.put(:size, file_info[:size])
+      |> Map.put(:media_type, file_info[:media_type] || media.media_type)
+      |> Map.put(:module, file_info[:module])
+      |> Map.put(:creator_id, media.creator_id)
+      |> Map.put(:metadata, metadata)
+
+    # `creator_id` and `media_type` are blanked first so that the cast makes them changes: the storage prefix and content type are read from the changes, which an unchanged value would not be
+    %{media | creator_id: nil, media_type: nil}
+    |> changeset(creator, attrs)
+    |> drop_origin_path()
+    |> repo().update()
+  end
+
+  # the stored file has no `path` of its own (a presigned URL is never stored): the origin URL does not stay in its place
+  defp drop_origin_path(%Changeset{} = cs) do
+    case {Changeset.fetch_change(cs, :path), Changeset.get_field(cs, :path)} do
+      {:error, "http" <> _} -> Changeset.put_change(cs, :path, nil)
+      _ -> cs
+    end
+  end
+
+  defp string_keys(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
+  defp string_keys(_), do: %{}
+
   def insert(creator, %{path: path} = file, file_info, attrs) do
     with {:ok, media} <- insert(creator, path, file_info, attrs) do
       {:ok, Map.put_new(media, :file, file)}
@@ -1501,24 +1541,47 @@ defmodule Bonfire.Files.Media do
     2. `get_by_path(strip_trailing_slash(url))` — catches a `/post`-canonical from a `/post/` lookup
     3. `get_by_source_url(strip_trailing_slash(url))` — the slash-normalized `metadata["urls"]` index
   """
-  def get_by_url(url) when is_binary(url) do
+  def get_by_url(url, module \\ nil)
+
+  def get_by_url(url, module) when is_binary(url) do
     case local_upload_path(url) do
       # a local upload, by the URL it's served at here (`/files/redir/<storage>/<path>`, see `Bonfire.Files.inline_url/1`): its `path` is stored with a leading `/`. A file in another configured storage (eg. an imported site's), whose `path` is elsewhere, isn't found this way.
       path when is_binary(path) ->
-        with {:error, _} <- get_by_path("/" <> path), do: get_by_path(path)
+        with {:error, _} <- get_reusable_by_path("/" <> path, module),
+             do: get_reusable_by_path(path, module)
 
       nil ->
         url = Bonfire.Common.URIs.strip_tracking_params(url)
         stripped = Bonfire.Common.URIs.strip_trailing_slash(url)
 
-        with {:error, _} <- get_by_path(url),
-             {:error, _} <- maybe_get_by_stripped_path(stripped, url) do
-          get_by_source_url(stripped)
+        with {:error, _} <- get_reusable_by_path(url, module),
+             {:error, _} <- maybe_get_by_stripped_path(stripped, url, module) do
+          get_by_source_url(stripped, module)
         end
     end
   end
 
-  def get_by_url(_), do: {:error, :not_found}
+  def get_by_url(_, _), do: {:error, :not_found}
+
+  @doc """
+  Whether `media` can stand for a file that the definition `module` would store: nothing is stored on it (a link to the origin, whose file a job may still store), or what is stored was made by that definition (`metadata["module"]`, which `get_by_original_hash/2` matches too). With no definition (`nil`: it is chosen after the download, from the bytes) any row can.
+  """
+  def reusable?(%Media{}, nil), do: true
+  def reusable?(%Media{file: nil}, _module), do: true
+
+  def reusable?(%Media{metadata: %{} = metadata}, module) when is_atom(module),
+    do: Map.get(metadata, "module") == Atom.to_string(module)
+
+  def reusable?(_media, _module), do: false
+
+  defp get_reusable_by_path(path, module) do
+    with {:ok, media} <- get_by_path(path),
+         true <- reusable?(media, module) do
+      {:ok, media}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
 
   # the stored `path` of a local upload, from its URL on this instance (or relative to it); nil for any other URL
   defp local_upload_path(url) do
@@ -1532,19 +1595,22 @@ defmodule Bonfire.Files.Media do
   end
 
   # only worth a second path query when the slash-stripped form differs from the exact one
-  defp maybe_get_by_stripped_path(stripped, url) when stripped != url, do: get_by_path(stripped)
-  defp maybe_get_by_stripped_path(_stripped, _url), do: {:error, :not_found}
+  defp maybe_get_by_stripped_path(stripped, url, module) when stripped != url,
+    do: get_reusable_by_path(stripped, module)
 
-  defp get_by_source_url(url) do
+  defp maybe_get_by_stripped_path(_stripped, _url, _module), do: {:error, :not_found}
+
+  defp get_by_source_url(url, module) do
     import Ecto.Query
 
-    # no `limit` here, on purpose: with a `limit` (even over a subquery with `offset: 0`) Postgres expects a match within the first few rows and picks a sequential scan, which for a url nobody has posted before (no match at all) reads and unpacks every row's metadata and made link previews time out on a large table. Without it the `metadata -> 'urls'` GIN index is used. A url is recorded on at most one Media, so this fetches 0 or 1 rows, and the first is taken here
+    # no `limit` here, on purpose: with a `limit` (even over a subquery with `offset: 0`) Postgres expects a match within the first few rows and picks a sequential scan, which for a url nobody has posted before (no match at all) reads and unpacks every row's metadata and made link previews time out on a large table. Without it the `metadata -> 'urls'` GIN index is used. A url is recorded on one Media per definition that stored it, so this fetches 0 or a few rows, and the first that `reusable?/2` accepts is taken here
     from(m in Media,
       where: fragment("? -> 'urls' \\? ?", m.metadata, ^url) and is_nil(m.deleted_at)
     )
     |> repo().all()
+    |> Enum.find(&reusable?(&1, module))
     |> case do
-      [%Media{} = media | _] -> {:ok, media}
+      %Media{} = media -> {:ok, media}
       _ -> {:error, :not_found}
     end
   end
