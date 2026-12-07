@@ -19,6 +19,9 @@ defimpl Entrepot.Upload, for: Bonfire.Files.Versions do
     end
   end
 
+  # it has a path
+  def stream(_versions, _opts), do: nil
+
   defp get_path(versions, version \\ :default) do
     (Map.get(versions, version) || %{})
     |> Map.get(:path) || get_path(versions, :thumbnail)

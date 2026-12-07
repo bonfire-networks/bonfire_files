@@ -4,6 +4,7 @@ defmodule Bonfire.Files.Test do
   @moduletag :backend
 
   import Bonfire.Files.Simulation
+  import Ecto.Query, only: [from: 2]
 
   alias Bonfire.Common.Simulation
   alias Bonfire.Files
@@ -80,6 +81,48 @@ defmodule Bonfire.Files.Test do
       assert File.exists?(String.trim_leading(emoji[:url] || "", "/")) or
                emoji[:url] =~ "/files/redir/" or
                Bonfire.Common.Media.emoji_url(emoji)
+    end
+  end
+
+  describe "original hash" do
+    defp sha256_of(path),
+      do: "sha256:" <> Base.encode16(:crypto.hash(:sha256, File.read!(path)), case: :lower)
+
+    test "records the hash of the original bytes, not of the stored file" do
+      fixture = image_with_exif_file().path
+      assert {:ok, upload} = Files.upload(ImageUploader, fake_user!(), image_with_exif_file())
+
+      # the precondition: the image definition changes the bytes (it strips the EXIF), so a hash equal to the fixture's is the original's
+      stored = Files.local_path(ImageUploader, upload)
+      assert File.read!(stored) != File.read!(fixture)
+
+      assert {:ok, reloaded} = Media.one(id: upload.id)
+      assert reloaded.metadata["original_hash"] == sha256_of(fixture)
+      refute reloaded.metadata["original_hash"] == sha256_of(stored)
+    end
+
+    test "control: an upload that fails validation records nothing and leaves no row" do
+      file = %{
+        path: Path.expand("fixtures/not-a-virus.exe", __DIR__),
+        filename: "not-a-virus.exe"
+      }
+
+      assert {:error, _} = Files.upload(IconUploader, fake_user!(), file)
+
+      hash = sha256_of(file.path)
+
+      refute Bonfire.Common.Config.repo().exists?(
+               from(m in Media, where: fragment("?->>'original_hash' = ?", m.metadata, ^hash))
+             )
+    end
+
+    test "the lookup index exists" do
+      assert %{rows: [[indexdef]]} =
+               Bonfire.Common.Config.repo().query!(
+                 "SELECT indexdef FROM pg_indexes WHERE indexname = 'bonfire_files_media_original_hash_index'"
+               )
+
+      assert indexdef =~ "original_hash"
     end
   end
 

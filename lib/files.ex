@@ -171,6 +171,9 @@ defmodule Bonfire.Files do
            maybe_move(opts[:move_original], upload_filename, "#{id}#{client_extension}"),
          {:ok, file} <- init_file(tmp_path),
          {:ok, file_info} <- extract_metadata(file),
+         # the original's bytes, before any transformation: `Media.insert/4` merges this into the metadata
+         {:ok, original_hash} <- Bonfire.Files.OriginalHash.of_file(file.path),
+         file_info <- Map.put(file_info, :original_hash, original_hash),
          # stored under the extension of the type found in the bytes: the tools that transform the file pick their output format from it, and the client's name can claim any type
          final_filename <- "#{id}#{stored_extension(file_info, client_extension)}",
          :ok <- check_pixel_cap(file_info, file.path),
@@ -183,29 +186,19 @@ defmodule Bonfire.Files do
          },
          # TODO: fully deprecate old Waffle based upload (for now we pass through it do apply validation and transformations)
          {:ok, new_paths} <-
-           module.prepare({
+           prepare_or_reuse(
+             module,
              upload_source,
              %{
                creator_id: context_id(context),
                file_info: file_info,
                client_name: e(attrs, :client_name, nil)
-             }
-           })
-           |> debug("prepared"),
-         # whatever the transformations left of the file (nothing for a PDF, or a video or GIF with no tool to strip it) must carry no location
-         :ok <- refuse_location_metadata(new_paths, file.path) do
-      insert(
-        context,
-        %{file | path: Map.get(new_paths, :default)},
-        # file,
-        file_info
-        |> Map.put(:module, module)
-        |> converted_file_info(Map.get(new_paths, :default)),
-        # |> Enums.maybe_put(:preview, if File.exists?()),
-        attrs
-        |> Map.put(:id, id)
-        |> Map.put(:file, new_paths)
-      )
+             },
+             opts
+           ),
+         # whatever the transformations left of the file (nothing for a PDF, or a video or GIF with no tool to strip it) must carry no location. A reused file passed this when it was stored
+         :ok <- refuse_location_metadata_unless_reused(new_paths, file.path) do
+      insert_upload(context, file, file_info, attrs, id, module, new_paths)
     else
       # a version that failed: a refusal made by its transformation, or what it failed with (a missing tool, a tool's error, a timeout)
       {:error, [{_version, reason} | _]} ->
@@ -218,6 +211,62 @@ defmodule Bonfire.Files do
       other ->
         error(other)
     end
+  end
+
+  # a file of the same original bytes and definition is already stored: once the upload passes the definition's validation, the new Media holds that stored file, and the transformations and the storage write are skipped. `update_existing: :force` stores again
+  defp prepare_or_reuse(module, upload_source, scope, opts) do
+    with true <- opts[:update_existing] != :force,
+         hash when is_binary(hash) <- e(scope, :file_info, :original_hash, nil),
+         {:ok, %Media{file: %Entrepot.Locator{}} = found} <-
+           Media.get_by_original_hash(hash, module) do
+      case module.validate({upload_source, scope}) do
+        valid when valid in [true, :ok] -> {:ok, {:reused, found}}
+        {:error, message} -> error(message)
+        _ -> error(:invalid_file)
+      end
+    else
+      # nothing to reuse
+      _ ->
+        # TODO: fully deprecate old Waffle based upload (for now we pass through it do apply validation and transformations)
+        module.prepare({upload_source, scope})
+        |> debug("prepared")
+    end
+  end
+
+  defp refuse_location_metadata_unless_reused({:reused, _media}, _source_path), do: :ok
+
+  defp refuse_location_metadata_unless_reused(new_paths, source_path),
+    do: refuse_location_metadata(new_paths, source_path)
+
+  # the Media holds the stored file of the earlier upload. The hash stays on that one's row, so a hash has one row and its lookup needs no `limit`
+  defp insert_upload(context, file, file_info, attrs, id, module, {:reused, %Media{} = found}) do
+    insert(
+      context,
+      %{file | path: found.path},
+      file_info
+      |> Map.delete(:original_hash)
+      |> Map.put(:module, module)
+      # what was stored, which the transformations changed from what was uploaded
+      |> Map.merge(%{size: found.size, media_type: found.media_type}),
+      attrs
+      |> Map.put(:id, id)
+      |> Map.put(:file, found.file)
+    )
+  end
+
+  defp insert_upload(context, file, file_info, attrs, id, module, new_paths) do
+    insert(
+      context,
+      %{file | path: Map.get(new_paths, :default)},
+      # file,
+      file_info
+      |> Map.put(:module, module)
+      |> converted_file_info(Map.get(new_paths, :default)),
+      # |> Enums.maybe_put(:preview, if File.exists?()),
+      attrs
+      |> Map.put(:id, id)
+      |> Map.put(:file, new_paths)
+    )
   end
 
   # a HEIC, HEIF or AVIF image is converted to WebP on upload (see `Bonfire.Files.MediaEdit.heif_to_webp/4`): what is recorded is the WebP stored, not the file uploaded. Any other upload records the size of the stored file too, as the transformations (resize, stripping metadata) change it
@@ -746,18 +795,23 @@ defmodule Bonfire.Files do
 
   defp do_delete_files(module, %{file: %Entrepot.Locator{id: id} = locator} = media, opts)
        when is_binary(id) do
-    opts = Bonfire.Common.Opts.to_options(opts)
-    result = entrepot_storage_apply(:delete, locator, opts)
+    # a file another live Media holds too (an upload of the same bytes reuses it) stays, with its versions
+    if match?(%Media{}, media) and Media.stored_file_shared?(media) do
+      :ok
+    else
+      opts = Bonfire.Common.Opts.to_options(opts)
+      result = entrepot_storage_apply(:delete, locator, opts)
 
-    # other metadata (eg. width, blurhash) is not a file, so only the definition's own versions are deleted
-    # without a module, the media's own metadata names it
-    module = module || media_module(media)
+      # other metadata (eg. width, blurhash) is not a file, so only the definition's own versions are deleted
+      # without a module, the media's own metadata names it
+      module = module || media_module(media)
 
-    for version <- delete_version_keys(module),
-        # a version that was never stored is not an error
-        do: entrepot_storage_apply(:delete, locator, version, opts)
+      for version <- delete_version_keys(module),
+          # a version that was never stored is not an error
+          do: entrepot_storage_apply(:delete, locator, version, opts)
 
-    result
+      result
+    end
   end
 
   # a bare locator has no module, so only its own file goes
@@ -1179,6 +1233,208 @@ defmodule Bonfire.Files do
 
   def store_at(media, _source_path, _opts),
     do: error(media, "Only a media with a storage locator can be stored at it")
+
+  @doc """
+  Moves a media's files (the default one and each of its versions) to another storage: copies them with `Entrepot.copy/3`, checks the copies, then points the media's locator at `dest_storage`. Its id, `path` and the ids of its versions stay, so everything that links it keeps working. Reads pick the storage from the locator, so media on two storages can be read at once.
+
+  A media already on `dest_storage` is returned as it is, so this can run again over the same ones. A media with no file (a remote or link one) gives `{:error, :no_file}`.
+
+  Options:
+  - `delete_source: true`: after the row is updated, delete the source files (never before, and never when a copy failed).
+  - `copy_opts:` options for `Entrepot.copy/3`, eg. `source: [...]` for a source S3 with other credentials than the destination's.
+
+  Check of the copies: each must exist in the destination, and where the source and the destination both have a local path their sizes must be equal. A copy that fails the check is removed from the destination and the media is left as it was. For a destination without a local path (S3) only the existence is checked.
+
+  For an instance: switch `config :bonfire_files, :storage` first, so no new file lands on the old storage, then move, then delete the sources in a second pass. Moving first leaves a window of uploads on the old storage, which a second move run also finds.
+  """
+  def move_to_storage(media, dest_storage, opts \\ [])
+
+  def move_to_storage(
+        %Media{file: %Entrepot.Locator{id: id} = locator} = media,
+        dest_storage,
+        opts
+      )
+      when is_binary(id) and is_atom(dest_storage) do
+    with {:ok, source_storage} <- locator_storage(locator) do
+      if source_storage == dest_storage do
+        {:ok, media}
+      else
+        do_move_to_storage(media, locator, source_storage, dest_storage, opts)
+      end
+    end
+  end
+
+  def move_to_storage(%Media{}, _dest_storage, _opts), do: {:error, :no_file}
+
+  defp locator_storage(locator) do
+    {:ok, Entrepot.storage!(locator)}
+  rescue
+    # eg. the name of a `/files/redir` storage: its files are not ours to move
+    _ -> {:error, :unknown_storage}
+  end
+
+  defp do_move_to_storage(media, locator, source_storage, dest_storage, opts) do
+    ids = stored_file_ids(media, locator)
+
+    with {:ok, copied_ids} <- copy_files(ids, locator, dest_storage, opts),
+         :ok <- verify_copies(copied_ids, source_storage, dest_storage),
+         {:ok, moved} <-
+           media
+           |> Ecto.Changeset.change(file: %{locator | storage: dest_storage})
+           |> repo().update() do
+      forget_cached_urls(media, locator)
+
+      if opts[:delete_source], do: delete_moved_source(media, locator)
+
+      {:ok, moved}
+    else
+      {:verify_failed, copied_ids, reason} ->
+        # a copy that failed the check must not stay: a run again would take it for a stored file
+        for id <- copied_ids, do: dest_storage.delete(id, [])
+        error(reason, "Could not move the files of #{media.id}")
+
+      other ->
+        other
+    end
+  end
+
+  # the default file, then the versions named in the locator's metadata (found under the atom or the string key, as `entrepot_storage_apply/4` does)
+  defp stored_file_ids(media, %Entrepot.Locator{id: id, metadata: metadata}) do
+    version_ids =
+      for version <- delete_version_keys(media_module(media)),
+          version_id = metadata[version] || metadata[to_string(version)],
+          is_binary(version_id),
+          do: version_id
+
+    [id | version_ids]
+  end
+
+  defp copy_files(ids, locator, dest_storage, opts) do
+    copy_opts = Keyword.put(opts[:copy_opts] || [], :skip_existing, true)
+
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, done} ->
+      case Entrepot.copy(%{locator | id: id, metadata: %{}}, dest_storage, copy_opts) do
+        {:ok, _copied} -> {:cont, {:ok, [id | done]}}
+        {:error, _} = e -> {:halt, e}
+      end
+    end)
+  end
+
+  defp verify_copies(ids, source_storage, dest_storage) do
+    Enum.find_value(ids, :ok, fn id ->
+      case copy_problem(id, source_storage, dest_storage) do
+        nil -> nil
+        reason -> {:verify_failed, ids, reason}
+      end
+    end)
+  end
+
+  defp copy_problem(id, source_storage, dest_storage) do
+    with true <- dest_storage.exists?(id, []) || :missing,
+         source when is_binary(source) <- source_storage.path(id, []),
+         dest when is_binary(dest) <- dest_storage.path(id, []),
+         {:ok, %{size: source_size}} <- File.stat(source),
+         {:ok, %{size: dest_size}} <- File.stat(dest),
+         true <- source_size == dest_size || {:size, source_size, dest_size} do
+      nil
+    else
+      :missing -> {:not_in_destination, id}
+      {:size, _, _} = size -> {:different_size, id, size}
+      # a storage with no local path (eg. S3) can only be asked if the file exists
+      _ -> nil
+    end
+  end
+
+  defp forget_cached_urls(media, %Entrepot.Locator{id: id}) do
+    for version <- [nil, :default | delete_version_keys(media_module(media))],
+        do: Bonfire.Common.Cache.remove("e_url:#{id}:#{version}")
+  end
+
+  # the update has the new locator, so the source files are found through the old one
+  # a file that another live media still points at is left (several media can share one stored file)
+  defp delete_moved_source(media, old_locator) do
+    if source_shared?(media, old_locator),
+      do: :ok,
+      else: do_delete_files(media_module(media), %{media | file: old_locator}, [])
+  end
+
+  # whether another live media still has this `file` (same storage and id), other than the one just moved
+  defp source_shared?(media, %Entrepot.Locator{} = old_locator),
+    do: Media.stored_file_shared?(%{media | file: old_locator})
+
+  @doc """
+  Moves every media whose file is not on `dest_storage` yet (see `move_to_storage/3`), by id, a batch at a time. It can be stopped and run again: a media already moved is no longer selected, and one that failed is tried again by the next run.
+
+  Gives `{:ok, %{moved: count, failed: [{media_id, reason}]}}`. A failure is logged and does not stop the run.
+
+  Options (all of `move_to_storage/3`'s, and):
+  - `batch_size:` media per batch, 100 by default.
+  - `throttle_ms:` pause between batches, 200 by default (as the data migrations).
+  - `limit:` the most media to go through, to try on a few first.
+  - `creator_id:` only this creator's media.
+
+  From iex, eg. `Bonfire.Files.move_all_to_storage(Entrepot.Storages.S3, limit: 5)`.
+  """
+  def move_all_to_storage(dest_storage, opts \\ []) when is_atom(dest_storage) do
+    do_move_all(dest_storage, opts, nil, opts[:limit], %{moved: 0, failed: []})
+  end
+
+  defp do_move_all(_dest_storage, _opts, _after_id, limit, acc) when limit == 0,
+    do: {:ok, %{acc | failed: Enum.reverse(acc.failed)}}
+
+  defp do_move_all(dest_storage, opts, after_id, limit, acc) do
+    batch_size = Keyword.get(opts, :batch_size, 100)
+
+    batch =
+      media_not_on_storage(dest_storage, opts, after_id, min(batch_size, limit || batch_size))
+
+    acc =
+      Enum.reduce(batch, acc, fn media, acc ->
+        case move_to_storage(media, dest_storage, opts) do
+          {:ok, _} ->
+            %{acc | moved: acc.moved + 1}
+
+          {:error, reason} ->
+            error(reason, "Could not move media #{media.id} to #{inspect(dest_storage)}")
+            %{acc | failed: [{media.id, reason} | acc.failed]}
+        end
+      end)
+
+    if length(batch) < batch_size or (limit && limit <= length(batch)) do
+      {:ok, %{acc | failed: Enum.reverse(acc.failed)}}
+    else
+      Process.sleep(Keyword.get(opts, :throttle_ms, 200))
+
+      do_move_all(
+        dest_storage,
+        opts,
+        List.last(batch).id,
+        limit && limit - length(batch),
+        acc
+      )
+    end
+  end
+
+  # one query per batch: the next media by id after the last one of the previous batch, with a locator that is not in `dest_storage`
+  defp media_not_on_storage(dest_storage, opts, after_id, count) do
+    import Ecto.Query, only: [from: 2]
+    dest = Atom.to_string(dest_storage)
+
+    from(m in Media,
+      where: not is_nil(m.file) and fragment("?->>'storage' IS DISTINCT FROM ?", m.file, ^dest),
+      order_by: m.id,
+      limit: ^count
+    )
+    |> then(fn query ->
+      if after_id, do: from(m in query, where: m.id > ^after_id), else: query
+    end)
+    |> then(fn query ->
+      if creator_id = opts[:creator_id],
+        do: from(m in query, where: m.creator_id == ^creator_id),
+        else: query
+    end)
+    |> repo().all()
+  end
 
   # TODO: a `PrimaryMedia` mixin pointing at an object's main image (as `Bonfire.Geolocate.PrimaryGeolocation` does for its place), instead of a flag in each file's metadata and this split at render time
   def split_primary_image(files) when is_list(files) do

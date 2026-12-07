@@ -96,6 +96,11 @@ defmodule Bonfire.Files.Media do
     |> Changeset.cast(attrs, @cast)
   end
 
+  # the file is already stored (a reused upload): the row holds its locator, and nothing is stored again
+  defp upload_changeset(changeset, %{file: %Entrepot.Locator{} = locator}) do
+    Changeset.put_change(changeset, :file, locator)
+  end
+
   defp upload_changeset(changeset, attrs) do
     changeset
     |> Bonfire.Files.CapsuleIntegration.Attacher.upload(:file, attrs)
@@ -1543,6 +1548,52 @@ defmodule Bonfire.Files.Media do
       _ -> {:error, :not_found}
     end
   end
+
+  @doc "The live Media with a stored file whose original upload had this hash (see `Bonfire.Files.OriginalHash`) and was made by this definition module, as `{:ok, media}`, else `{:error, :not_found}`. Rows from before hashes were recorded are not found."
+  def get_by_original_hash(hash, module)
+      when is_binary(hash) and is_atom(module) and not is_nil(module) do
+    import Ecto.Query
+
+    # no `limit` or `order_by`, on purpose (as `get_by_source_url/1`): either can make Postgres plan a scan of the primary key or the table instead of the `bonfire_files_media_original_hash_index`. A reusing row does not carry the hash, so a hash is on one row and the first is taken here
+    module_name = Atom.to_string(module)
+
+    from(m in Media,
+      where:
+        fragment("?->>'original_hash' = ?", m.metadata, ^hash) and
+          fragment("?->>'module' = ?", m.metadata, ^module_name) and is_nil(m.deleted_at) and
+          not is_nil(m.file)
+    )
+    |> repo().all()
+    |> case do
+      [%Media{} = media | _] -> {:ok, media}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def get_by_original_hash(_, _), do: {:error, :not_found}
+
+  @doc "Whether another live Media (not soft-deleted) holds the same stored file as `media`: the same storage and locator id, which the `bonfire_files_media_file_index` covers. Deleting the file of one of them would break the other."
+  def stored_file_shared?(%Media{
+        id: media_id,
+        file: %Entrepot.Locator{id: file_id, storage: storage}
+      })
+      when is_binary(file_id) do
+    import Ecto.Query
+    # how the locator is dumped to the `file` column: the storage module as its string
+    storage_name = to_string(storage)
+
+    repo().exists?(
+      from(m in Media,
+        where:
+          m.id != ^media_id and
+            fragment("?->>'storage' = ?", m.file, ^storage_name) and
+            fragment("?->>'id' = ?", m.file, ^file_id) and not is_nil(m.file) and
+            is_nil(m.deleted_at)
+      )
+    )
+  end
+
+  def stored_file_shared?(_), do: false
 
   @doc """
   The Media any of `urls` names, as their `path` or among the URLs recorded in their `metadata["urls"]` (eg. every size of an imported upload), in one query using both indexes. No normalising: give each form to match (eg. both schemes).

@@ -130,6 +130,48 @@ defmodule Bonfire.Files.Media.Migrations do
     execute("DROP INDEX IF EXISTS #{@media_source_urls_index};")
   end
 
+  @media_original_hash_index "bonfire_files_media_original_hash_index"
+
+  @doc """
+  A partial btree index on the hash of the original upload and the definition (`metadata->>'original_hash'`, `metadata->>'module'`), for `Bonfire.Files.Media.get_by_original_hash/2`. Only live rows that carry a hash contribute entries.
+
+  Built `CONCURRENTLY` by default as `add_media_source_urls_index/0`, so the migration must set `@disable_ddl_transaction true` + `@disable_migration_lock true`.
+  """
+  def add_media_original_hash_index do
+    concurrently =
+      if System.get_env("DB_MIGRATE_INDEXES_CONCURRENTLY") != "false",
+        do: "CONCURRENTLY",
+        else: ""
+
+    execute(
+      "CREATE INDEX #{concurrently} IF NOT EXISTS #{@media_original_hash_index} ON #{@media_table} ((metadata->>'original_hash'), (metadata->>'module')) WHERE deleted_at IS NULL AND (metadata->>'original_hash') IS NOT NULL;"
+    )
+  end
+
+  def drop_media_original_hash_index do
+    execute("DROP INDEX IF EXISTS #{@media_original_hash_index};")
+  end
+
+  @media_file_index "bonfire_files_media_file_index"
+
+  @doc """
+  A partial index on the storage and the id of the stored file (`file->>'storage'`, `file->>'id'`), for `Bonfire.Files.Media.stored_file_shared?/1`. Only live rows with a file contribute entries. Built `CONCURRENTLY` as `add_media_source_urls_index/0`.
+  """
+  def add_media_file_index do
+    concurrently =
+      if System.get_env("DB_MIGRATE_INDEXES_CONCURRENTLY") != "false",
+        do: "CONCURRENTLY",
+        else: ""
+
+    execute(
+      "CREATE INDEX #{concurrently} IF NOT EXISTS #{@media_file_index} ON #{@media_table} ((file->>'storage'), (file->>'id')) WHERE file IS NOT NULL AND deleted_at IS NULL;"
+    )
+  end
+
+  def drop_media_file_index do
+    execute("DROP INDEX IF EXISTS #{@media_file_index};")
+  end
+
   defp mc(:up) do
     quote do
       unquote(make_media_table([]))

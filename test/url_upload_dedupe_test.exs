@@ -50,6 +50,14 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
     assert reloaded.id == media.id
   end
 
+  test "the stored media records the hash of the bytes the server sent", %{me: me, uri: uri} do
+    assert {:ok, media} = upload(me, uri)
+    assert {:ok, reloaded} = Files.Media.one(id: media.id)
+
+    assert reloaded.metadata["original_hash"] ==
+             "sha256:" <> Base.encode16(:crypto.hash(:sha256, @png), case: :lower)
+  end
+
   test "update_existing: :force downloads the URL again", %{me: me, uri: uri} do
     assert {:ok, _} = upload(me, uri)
     assert {:ok, _} = upload(me, uri, update_existing: :force)

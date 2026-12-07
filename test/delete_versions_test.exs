@@ -9,7 +9,7 @@ defmodule Bonfire.Files.DeleteVersionsTest do
   import Bonfire.Files.Simulation
 
   alias Bonfire.Files
-  alias Bonfire.Files.{ImageUploader, VideoUploader}
+  alias Bonfire.Files.{ImageUploader, Media, VideoUploader}
 
   defp stored_files(creator),
     do: Path.wildcard("data/uploads/#{creator.id}/**/*") |> Enum.filter(&File.regular?/1)
@@ -60,6 +60,105 @@ defmodule Bonfire.Files.DeleteVersionsTest do
     assert {:ok, _} = Task.yield(task, 2_000) || Task.shutdown(task)
 
     assert [] = stored_files(creator)
+  end
+
+  describe "a stored file that two Media hold (the same bytes uploaded twice)" do
+    defp shared_pair do
+      a_user = fake_user!()
+      b_user = fake_user!()
+
+      on_exit(fn ->
+        File.rm_rf!("data/uploads/#{a_user.id}")
+        File.rm_rf!("data/uploads/#{b_user.id}")
+      end)
+
+      assert {:ok, a} = Files.upload(ImageUploader, a_user, image_with_exif_file())
+      assert {:ok, b} = Files.upload(ImageUploader, b_user, image_with_exif_file())
+      assert a.file.id == b.file.id
+      {a_user, a, b_user, b}
+    end
+
+    test "deleting one Media keeps the file for the other, deleting the last removes it" do
+      {a_user, a, _b_user, b} = shared_pair()
+      assert [_] = stored_files(a_user)
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, a, skip_boundary_check: true)
+
+      assert [_] = stored_files(a_user)
+      assert File.exists?(Files.local_path(ImageUploader, b))
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, b, skip_boundary_check: true)
+
+      assert [] = stored_files(a_user)
+    end
+
+    test "deleting the one that was uploaded second leaves the file, too" do
+      {a_user, a, _b_user, b} = shared_pair()
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, b, skip_boundary_check: true)
+      assert [_] = stored_files(a_user)
+      assert File.exists?(Files.local_path(ImageUploader, a))
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, a, skip_boundary_check: true)
+      assert [] = stored_files(a_user)
+    end
+
+    test "soft-deleting one Media leaves the file, as it does for a Media of its own" do
+      {a_user, a, _b_user, b} = shared_pair()
+
+      assert {:ok, _} = Media.soft_delete(a)
+
+      assert [_] = stored_files(a_user)
+      assert File.exists?(Files.local_path(ImageUploader, b))
+    end
+
+    if System.find_executable("ffmpegthumbnailer") || System.find_executable("ffmpeg") do
+      test "the thumbnail of a shared video follows the same rule" do
+        a_user = fake_user!()
+        b_user = fake_user!()
+
+        on_exit(fn ->
+          File.rm_rf!("data/uploads/#{a_user.id}")
+          File.rm_rf!("data/uploads/#{b_user.id}")
+        end)
+
+        assert {:ok, a} = Files.upload(VideoUploader, a_user, video_file())
+        assert {:ok, b} = Files.upload(VideoUploader, b_user, video_file())
+        assert a.file.id == b.file.id
+        assert [_, _] = stored_files(a_user)
+
+        assert {:ok, _} = Media.hard_delete(VideoUploader, a, skip_boundary_check: true)
+        assert [_, _] = stored_files(a_user)
+
+        assert {:ok, _} = Media.hard_delete(VideoUploader, b, skip_boundary_check: true)
+        assert [] = stored_files(a_user)
+      end
+    end
+
+    test "control: a Media with no hash and a file of its own is deleted with its file" do
+      creator = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
+      assert {:ok, media} = Files.upload(ImageUploader, creator, image_file())
+
+      Bonfire.Common.Config.repo().update_all(
+        Ecto.Query.from(m in Media, where: m.id == ^media.id),
+        set: [metadata: %{"module" => to_string(ImageUploader)}]
+      )
+
+      assert [_] = stored_files(creator)
+      assert {:ok, _} = Media.hard_delete(ImageUploader, media, skip_boundary_check: true)
+      assert [] = stored_files(creator)
+    end
+
+    test "the index on the stored file exists" do
+      assert %{rows: [[indexdef]]} =
+               Bonfire.Common.Config.repo().query!(
+                 "SELECT indexdef FROM pg_indexes WHERE indexname = 'bonfire_files_media_file_index'"
+               )
+
+      assert indexdef =~ "storage"
+      assert indexdef =~ "id"
+    end
   end
 
   test "delete_files removes the file of a media with no version in its metadata" do
