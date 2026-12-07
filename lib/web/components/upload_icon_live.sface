@@ -1,12 +1,12 @@
 <form
   data-id="upload_icon"
-  phx-drop-target={@uploads.icon.ref}
+  phx-drop-target={if !@read_only, do: @uploads.icon.ref}
   phx-change="Bonfire.Files:validate"
   phx-submit="Bonfire.Files:save"
   phx-target={@myself}
   class={@wrapper_class}
 >
-  <div class={@container_class}>
+  <div class={@container_class, "opacity-50": @read_only}>
     {#case @src}
       {#match nil}
         <Bonfire.UI.Common.AvatarLive
@@ -42,7 +42,7 @@
            ?v=#{System.system_time(:second)} --}
         </span>
     {/case}
-    <label for={@uploads.icon.ref} class={@label_class}>
+    <label :if={!@read_only} for={@uploads.icon.ref} class={@label_class}>
       {#if @label_on_hover}
         <span>{l("Upload or drop")}</span>
         <span class="sr-only">{@label || l("avatar")}</span>
@@ -73,7 +73,7 @@
     </label>
   </div>
 
-  {#if !@label_on_hover}
+  {#if !@label_on_hover and !@read_only}
     <label for={@uploads.icon.ref} class="normal-case btn btn-sm !border !border-divider btn-outline">
       {l("Upload")}
     </label>
