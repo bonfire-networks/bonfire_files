@@ -1,0 +1,373 @@
+#: lib/media_edit.ex:748
+#, elixir-autogen, elixir-format
+msgid "%{file} is a %{format} image, which this instance could not convert. Please upload a JPEG or PNG instead, or ask the instance admins to install Vips or ImageMagick with %{format} support."
+msgstr ""
+
+#: lib/files.ex:460
+#, elixir-autogen, elixir-format
+msgid "A tool needed to process the file is not installed"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:62
+#, elixir-autogen, elixir-format
+msgid "Add custom emoji"
+msgstr ""
+
+#: lib/runtime_config.ex:222
+#, elixir-autogen, elixir-format
+msgid "All known audio"
+msgstr ""
+
+#: lib/runtime_config.ex:232
+#, elixir-autogen, elixir-format
+msgid "All known documents"
+msgstr ""
+
+#: lib/runtime_config.ex:202
+#, elixir-autogen, elixir-format
+msgid "All known images"
+msgstr ""
+
+#: lib/runtime_config.ex:192
+#, elixir-autogen, elixir-format
+msgid "All known research publications"
+msgstr ""
+
+#: lib/runtime_config.ex:212
+#, elixir-autogen, elixir-format
+msgid "All known videos"
+msgstr ""
+
+#: lib/runtime_config.ex:242
+#, elixir-autogen, elixir-format
+msgid "All media shared on the local instance"
+msgstr ""
+
+#: lib/media_edit.ex:916
+#, elixir-autogen, elixir-format
+msgid "Also remove the copyright and artist tags when resizing an uploaded image"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:111
+#, elixir-autogen, elixir-format
+msgid "Archive"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:97
+#, elixir-autogen, elixir-format
+msgid "Archive this emoji (remove from the emoji picker, but keep the image in storage so it doesn't break in places where it is already in use)."
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:81
+#, elixir-autogen, elixir-format
+msgid "Archived"
+msgstr ""
+
+#: lib/runtime_config.ex:220
+#, elixir-autogen, elixir-format
+msgid "Audio"
+msgstr ""
+
+#: lib/definitions/banner_uploader.ex:42
+#, elixir-autogen, elixir-format
+msgid "Banner max height"
+msgstr ""
+
+#: lib/definitions/banner_uploader.ex:34
+#, elixir-autogen, elixir-format
+msgid "Banner max width"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:103
+#, elixir-autogen, elixir-format
+msgid "Cancel"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:35
+#, elixir-autogen, elixir-format
+msgid "Choose a shortcode to enter when inserting this emoji"
+msgstr ""
+
+#: lib/media.ex:1721
+#, elixir-autogen, elixir-format
+msgid "Could not fetch or save media from URI"
+msgstr ""
+
+#: lib/files.ex:471
+#, elixir-autogen, elixir-format
+msgid "Could not process %{name}. It may be damaged, or not the type of file it claims to be."
+msgstr ""
+
+#: lib/media.ex:1725
+#, elixir-autogen, elixir-format
+msgid "Could not process media URI"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:100
+#, elixir-autogen, elixir-format
+msgid "Delete it permanently (remove from picker and delete the image from storage)."
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:118
+#, elixir-autogen, elixir-format
+msgid "Delete permanently"
+msgstr ""
+
+#: extensions/bonfire_files/lib/media.ex:1
+#, elixir-autogen, elixir-format
+msgid "Delete this media"
+msgstr ""
+
+#: lib/runtime_config.ex:230
+#, elixir-autogen, elixir-format
+msgid "Documents"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:20
+#, elixir-autogen, elixir-format
+msgid "Enter a label or description of the emoji"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:68
+#, elixir-autogen, elixir-format
+msgid "Existing custom emoji"
+msgstr ""
+
+#: lib/definitions/icon_uploader.ex:33
+#, elixir-autogen, elixir-format
+msgid "Icon/avatar max size"
+msgstr ""
+
+#: lib/media_edit.ex:548
+#, elixir-autogen, elixir-format
+msgid "Image quality"
+msgstr ""
+
+#: lib/runtime_config.ex:200
+#, elixir-autogen, elixir-format
+msgid "Images"
+msgstr ""
+
+#: lib/definitions/instance_icon_uploader.ex:31
+#, elixir-autogen, elixir-format
+msgid "Instance icon max size"
+msgstr ""
+
+#: lib/runtime_config.ex:240
+#, elixir-autogen, elixir-format
+msgid "Local Media"
+msgstr ""
+
+#: lib/web/components/media_feed_live.ex:4
+#: lib/web/components/media_feed_live.ex:20
+#, elixir-autogen, elixir-format
+msgid "Media"
+msgstr ""
+
+#: lib/runtime_config.ex:281
+#, elixir-autogen, elixir-format
+msgid "Media you shared"
+msgstr ""
+
+#: lib/runtime_config.ex:254
+#, elixir-autogen, elixir-format
+msgid "Most boosted posts with links"
+msgstr ""
+
+#: lib/runtime_config.ex:279
+#, elixir-autogen, elixir-format
+msgid "My media"
+msgstr ""
+
+#: lib/media_edit.ex:891
+#, elixir-autogen, elixir-format
+msgid "No image processing tool available. Please ask the instance admins to install Vips and/or ImageMagick tools."
+msgstr ""
+
+#: lib/runtime_config.ex:272
+#, elixir-autogen, elixir-format
+msgid "No trending links yet"
+msgstr ""
+
+#: lib/web/controllers/upload_redirect.ex:47
+#, elixir-autogen, elixir-format
+msgid "Not found"
+msgstr ""
+
+#: lib/media_edit.ex:407
+#, elixir-autogen, elixir-format
+msgid "PDF preview max size"
+msgstr ""
+
+#: lib/web/components/upload_banner_live.sface:44
+#, elixir-autogen, elixir-format
+msgid "PNG, JPG, GIF up to %{size} MB"
+msgstr ""
+
+#: lib/media_edit.ex:549
+#, elixir-autogen, elixir-format
+msgid "Quality (1-100) used when re-encoding resized JPEG/WebP uploads"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:87
+#, elixir-autogen, elixir-format
+msgid "Remove Emoji"
+msgstr ""
+
+#: lib/runtime_config.ex:190
+#, elixir-autogen, elixir-format
+msgid "Research"
+msgstr ""
+
+#: lib/media.ex:1697
+#: lib/media.ex:1730
+#, elixir-autogen, elixir-format
+msgid "Saving a media requires a creator"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:53
+#, elixir-autogen, elixir-format
+msgid "Select or drop a file (eg. SVG or PNG) to upload"
+msgstr ""
+
+#: lib/definitions/banner_uploader.ex:43
+#, elixir-autogen, elixir-format
+msgid "Set a maximum height for automatically resizing banner images"
+msgstr ""
+
+#: lib/definitions/banner_uploader.ex:35
+#, elixir-autogen, elixir-format
+msgid "Set a maximum width for automatically resizing banner images"
+msgstr ""
+
+#: lib/definitions/icon_uploader.ex:35
+#, elixir-autogen, elixir-format
+msgid "Set a maximum width/height for automatically resizing avatar or icon images"
+msgstr ""
+
+#: lib/definitions/instance_icon_uploader.ex:32
+#, elixir-autogen, elixir-format
+msgid "Set a maximum width/height for automatically resizing the instance icon"
+msgstr ""
+
+#: lib/media_edit.ex:408
+#, elixir-autogen, elixir-format
+msgid "Set a maximum width/height for preview images generated for PDFs"
+msgstr ""
+
+#: lib/runtime_config.ex:273
+#, elixir-autogen, elixir-format
+msgid "Share interesting links to see them here"
+msgstr ""
+
+#: lib/media_edit.ex:915
+#, elixir-autogen, elixir-format
+msgid "Strip author metadata"
+msgstr ""
+
+#: lib/media_edit.ex:521
+#, elixir-autogen, elixir-format
+msgid "This SVG file could not be made safe (it may be malformed or too big). Please upload a different file, or a PNG or JPEG version of it."
+msgstr ""
+
+#: lib/files.ex:127
+#, elixir-autogen, elixir-format
+msgid "This URL cannot be fetched."
+msgstr ""
+
+#: lib/media_edit.ex:674
+#, elixir-autogen, elixir-format
+msgid "This animated PNG is bigger than %{width}x%{height} pixels, and can't be made smaller without losing its animation. Please upload a smaller animated image (at most %{width}x%{height} pixels), or a still one."
+msgstr ""
+
+#: lib/files.ex:375
+#, elixir-autogen, elixir-format
+msgid "This file contains location data (the place where it was made). Please clean the file of its location data and upload it again, or remove it."
+msgstr ""
+
+#: lib/files.ex:391
+#, elixir-autogen, elixir-format
+msgid "This image has too many pixels."
+msgstr ""
+
+#: lib/media_edit.ex:537
+#, elixir-autogen, elixir-format
+msgid "This instance can't make SVG files safe, so it doesn't accept them. Please upload a PNG or JPEG instead, or ask the instance admins."
+msgstr ""
+
+#: lib/runtime_config.ex:252
+#: lib/runtime_config.ex:271
+#, elixir-autogen, elixir-format
+msgid "Trending links"
+msgstr ""
+
+#: lib/web/components/upload_icon_live.sface:78
+#, elixir-autogen, elixir-format
+msgid "Upload"
+msgstr ""
+
+#: lib/web/components/upload_banner_live.sface:19
+#, elixir-autogen, elixir-format
+msgid "Upload a background image"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:50
+#, elixir-autogen, elixir-format
+msgid "Upload an emoji image"
+msgstr ""
+
+#: lib/web/components/upload_icon_live.sface:47
+#, elixir-autogen, elixir-format
+msgid "Upload or drop"
+msgstr ""
+
+#: lib/definitions/video_uploader.ex:80
+#, elixir-autogen, elixir-format
+msgid "Video thumbnail generation max height"
+msgstr ""
+
+#: lib/definitions/video_uploader.ex:72
+#, elixir-autogen, elixir-format
+msgid "Video thumbnail generation max width"
+msgstr ""
+
+#: lib/definitions/video_uploader.ex:42
+#: lib/definitions/video_uploader.ex:49
+#, elixir-autogen, elixir-format
+msgid "Video thumbnail generation scrubbing"
+msgstr ""
+
+#: lib/runtime_config.ex:210
+#, elixir-autogen, elixir-format
+msgid "Videos"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.ex:134
+#, elixir-autogen, elixir-format
+msgid "You are not allowed to delete this emoji."
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:95
+#, elixir-autogen, elixir-format
+msgid "You can either:"
+msgstr ""
+
+#: lib/web/components/upload_icon_live.sface:48
+#, elixir-autogen, elixir-format
+msgid "avatar"
+msgstr ""
+
+#: lib/web/components/upload_emoji_live.sface:24
+#, elixir-autogen, elixir-format
+msgid "e.g: animation of a molotov cocktail being thrown"
+msgstr ""
+
+#: extensions/bonfire_files/lib/media.ex:1
+#, elixir-autogen, elixir-format
+msgid "media"
+msgstr ""
+
+#: lib/web/components/upload_banner_live.sface:20
+#, elixir-autogen, elixir-format
+msgid "or drag and drop"
+msgstr ""
