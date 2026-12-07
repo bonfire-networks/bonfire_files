@@ -43,6 +43,8 @@ defmodule Bonfire.Files.BannerUploader do
         description: l("Set a maximum height for automatically resizing banner images")
       )
 
+  def preset_size, do: {max_width(), max_height()}
+
   def prefix_dir() do
     "banners"
   end

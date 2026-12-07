@@ -287,6 +287,10 @@ defmodule Bonfire.Files.RuntimeConfig do
         }
       ]
 
+    # Auto-record (once, at each instance's first boot with this code) the per-instance cutoff after which a `Media`'s `size` is that of the stored file (see `Bonfire.Files.upload/5`), so only newer media federate a `size`, and a `width` and `height` (see `Bonfire.Files.ap_publish_activity/1`). Older rows may hold the size of the file as uploaded, before it was resized. Keyword list so declarations from other extensions deep-merge.
+    config :bonfire_common, Bonfire.Common.Settings.IdCutoffs,
+      record: [media_stored_size_since: true]
+
     # NOTE: this is avoid LV uploads failing with `invalid accept filter provided to allow_upload. Expected a file extension with a known MIME type.`
     # NOTE2: seems this needs to be compile-time
     # config :mime, :types, Map.merge(%{

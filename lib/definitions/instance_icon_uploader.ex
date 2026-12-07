@@ -33,6 +33,8 @@ defmodule Bonfire.Files.InstanceIconUploader do
     )
   end
 
+  def preset_size, do: {max_size(), max_size()}
+
   @doc "Returns the storage directory used for instance icons."
   def prefix_dir, do: "instance_icons"
 

@@ -36,6 +36,9 @@ defmodule Bonfire.Files.Definition do
 
       def async, do: true
 
+      @doc "The `{width, height}` an upload is resized to exactly (a cover preset), or `nil` where it is only fitted within a box."
+      def preset_size, do: nil
+
       def filename(_version, {file, _scope}),
         do: Path.basename(file.file_name, Path.extname(file.file_name))
 
@@ -105,9 +108,15 @@ defmodule Bonfire.Files.Definition do
               else: meta
           end)
           |> then(fn meta ->
+            # the size of the preset is not stored: it is where a row with none falls back to (see `Bonfire.Files.Media.metadata/1`)
             case Bonfire.Files.MediaEdit.dimensions(path) do
-              {width, height} -> Map.merge(meta, %{width: width, height: height})
-              _ -> meta
+              {width, height} = size ->
+                if size == preset_size(),
+                  do: meta,
+                  else: Map.merge(meta, %{width: width, height: height})
+
+              _ ->
+                meta
             end
           end)
           |> debug()
@@ -126,7 +135,7 @@ defmodule Bonfire.Files.Definition do
         Bonfire.Files.CapsuleIntegration.Attacher.attach(tuple, changeset, __MODULE__)
       end
 
-      defoverridable storage_dir: 2
+      defoverridable storage_dir: 2, preset_size: 0
     end
   end
 

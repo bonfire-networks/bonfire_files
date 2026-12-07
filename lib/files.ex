@@ -61,7 +61,7 @@ defmodule Bonfire.Files do
 
   def upload(module, context, "http" <> _ = url, attrs, opts) do
     # Check if this URL already exists as media to avoid duplicates
-    case Bonfire.Files.Media.get_by_path(url) do
+    case Bonfire.Files.Media.get_by_url(url) do
       {:ok, existing_media} ->
         # URL already exists, return existing media unless force update is requested
         if opts[:update_existing] == :force do
@@ -102,13 +102,20 @@ defmodule Bonfire.Files do
       )
     else
       # the file is fetched through `Bonfire.Common.HTTP`, which refuses a private or loopback host (unless allowlisted in `:ssrf_allow_hosts`) on every hop, and caps the body size. Waffle then only ever gets a local file, and never fetches a remote URL itself.
-      case download_to_tmp(url) do
+      case download_to_tmp(url, module) do
         {:ok, tmp_path} ->
           try do
-            maybe_do_upload(module, context, tmp_path, attrs, opts)
+            maybe_do_upload(module, context, tmp_path, put_source_url(attrs, url), opts)
           after
             File.rm(tmp_path)
           end
+
+        # a refusal made on the way (the type, the size, the pixels of an image) is what the person is told, not that the URL cannot be fetched
+        {:error, %Bonfire.Fail{}} = refusal ->
+          refusal
+
+        {:error, message} = refusal when is_binary(message) ->
+          refusal
 
         {:error, reason} ->
           error(reason, l("This URL cannot be fetched."))
@@ -116,17 +123,31 @@ defmodule Bonfire.Files do
     end
   end
 
-  # the temp file keeps the extension of the URL's path, which the stored file's extension comes from
-  defp download_to_tmp(url) do
-    with {:ok, body} <- Bonfire.Files.UriFetcher.fetch(URI.parse(url)) do
-      tmp_path =
-        Path.join(
-          System.tmp_dir!(),
-          "bonfire_url_upload_#{Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)}#{file_extension(url)}"
-        )
+  # a downloaded file's `path` is its storage locator, so the URL it came from is recorded in `metadata["urls"]` (as for link previews), where `Media.get_by_url/1` finds it
+  defp put_source_url(attrs, url) do
+    source =
+      url
+      |> Bonfire.Common.URIs.strip_tracking_params()
+      |> Bonfire.Common.URIs.strip_trailing_slash()
 
-      with :ok <- File.write(tmp_path, body), do: {:ok, tmp_path}
-    end
+    metadata = Map.get(attrs, :metadata) || %{}
+
+    Map.put(
+      attrs,
+      :metadata,
+      Map.update(metadata, :urls, [source], &Enum.uniq([source | List.wrap(&1)]))
+    )
+  end
+
+  # the temp file keeps the extension of the URL's path, which the stored file's extension comes from
+  defp download_to_tmp(url, definition) do
+    tmp_path =
+      Path.join(
+        System.tmp_dir!(),
+        "bonfire_url_upload_#{Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)}#{file_extension(url)}"
+      )
+
+    Bonfire.Files.UriFetcher.fetch_to_file(URI.parse(url), tmp_path, definition)
   end
 
   defp maybe_do_upload(module, context, %{path: upload_filename}, attrs, opts)
@@ -199,7 +220,7 @@ defmodule Bonfire.Files do
     end
   end
 
-  # a HEIC, HEIF or AVIF image is converted to WebP on upload (see `Bonfire.Files.MediaEdit.heif_to_webp/4`): what is recorded is the WebP stored, not the file uploaded
+  # a HEIC, HEIF or AVIF image is converted to WebP on upload (see `Bonfire.Files.MediaEdit.heif_to_webp/4`): what is recorded is the WebP stored, not the file uploaded. Any other upload records the size of the stored file too, as the transformations (resize, stripping metadata) change it
   defp converted_file_info(%{media_type: media_type} = file_info, %{path: path})
        when is_binary(path) and is_binary(media_type) do
     with true <- Map.has_key?(Bonfire.Files.MimeTypes.heif_media(), media_type),
@@ -207,11 +228,20 @@ defmodule Bonfire.Files do
          {:ok, %{size: size}} <- File.stat(path) do
       %{file_info | media_type: "image/webp", size: size}
     else
+      _ -> stored_file_info(file_info, path)
+    end
+  end
+
+  defp converted_file_info(file_info, path), do: stored_file_info(file_info, path)
+
+  defp stored_file_info(file_info, path) when is_binary(path) do
+    case File.stat(path) do
+      {:ok, %{size: size}} -> Map.put(file_info, :size, size)
       _ -> file_info
     end
   end
 
-  defp converted_file_info(file_info, _path), do: file_info
+  defp stored_file_info(file_info, _path), do: file_info
 
   # the client's extension stays where it is one of the detected type's (`.jpeg` for a JPEG) or where the type has no extension listed; else the type's own
   defp stored_extension(file_info, client_extension) do
@@ -259,8 +289,8 @@ defmodule Bonfire.Files do
     end
   end
 
-  # an image can declare far more pixels than its file size suggests, and the thumbnailers allocate for all of them
-  defp check_pixel_cap(%{media_type: "image/" <> _}, path) do
+  @doc "Refuses an image that declares more pixels than `:max_image_megapixels` allows: it can declare far more than its file size suggests, and the thumbnailers allocate for all of them."
+  def check_pixel_cap(%{media_type: "image/" <> _}, path) do
     max_pixels = Config.get([:bonfire_files, :max_image_megapixels], 100) * 1_000_000
 
     case Bonfire.Files.MediaEdit.declared_pixels(path) do
@@ -272,7 +302,7 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp check_pixel_cap(_file_info, _path), do: :ok
+  def check_pixel_cap(_file_info, _path), do: :ok
 
   def validate(%{file_info: %{} = file_info}, allowed_media_types, max_file_size),
     do: validate(file_info, allowed_media_types, max_file_size)
@@ -353,7 +383,8 @@ defmodule Bonfire.Files do
     }
   end
 
-  defp file_too_large(max_file_size) do
+  @doc "The refusal of a file over the maximum size of its definition."
+  def file_too_large(max_file_size) do
     %Bonfire.Fail{
       code: :file_too_large,
       message: "This file exceeds the maximum upload size of #{Sizeable.filesize(max_file_size)}",
@@ -361,7 +392,8 @@ defmodule Bonfire.Files do
     }
   end
 
-  defp file_type_not_allowed(media_type) do
+  @doc "The refusal of a file of a type its definition does not allow."
+  def file_type_not_allowed(media_type) do
     %Bonfire.Fail{
       code: :file_type_not_allowed,
       message: "Files with the format of #{media_type} are not allowed",
@@ -459,16 +491,7 @@ defmodule Bonfire.Files do
         Bonfire.Files.VideoUploader
 
       true ->
-        if Enum.member?(
-             Bonfire.Common.Config.get_ext(
-               :bonfire_files,
-               # all other
-               :all_allowed_media_types,
-               # fallback:
-               ["application/pdf"]
-             ),
-             media_type
-           ) do
+        if Enum.member?(all_allowed_media_types(), media_type) do
           debug(
             media_type,
             "using DocumentUploader definition based on file type"
@@ -485,6 +508,17 @@ defmodule Bonfire.Files do
 
   def definition_module(module, _file_info) do
     module
+  end
+
+  @doc "The types that `definition_module/2` gives the document definition (those that the image and video definitions do not take), from the `:all_allowed_media_types` config."
+  def all_allowed_media_types do
+    Bonfire.Common.Config.get_ext(
+      :bonfire_files,
+      # all other
+      :all_allowed_media_types,
+      # fallback:
+      ["application/pdf"]
+    )
   end
 
   # defp insert_files(context, %Media{} = media, object) when is_binary(object) or is_map(object) do
@@ -1311,6 +1345,8 @@ defmodule Bonfire.Files do
       "name" => Media.media_alt(media),
       "blurhash" => Bonfire.Files.Blurred.blurhash_cached(media)
     }
+    |> maybe_put_size(media)
+    |> maybe_put_dimensions(media)
 
     # |> debug()
   end
@@ -1322,6 +1358,7 @@ defmodule Bonfire.Files do
       "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
+    |> maybe_put_size(media)
   end
 
   def ap_publish_activity(%Media{media_type: "video" <> _} = media) do
@@ -1331,6 +1368,8 @@ defmodule Bonfire.Files do
       "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
+    |> maybe_put_size(media)
+    |> maybe_put_dimensions(media)
   end
 
   def ap_publish_activity(%Media{path: "http" <> _}) do
@@ -1345,12 +1384,38 @@ defmodule Bonfire.Files do
       "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
+    |> maybe_put_size(media)
   end
 
   def ap_publish_activity(other) do
     debug(other, "Skip unrecognised media")
     nil
   end
+
+  # the size in bytes of the file we serve, so a receiver can refuse an oversized one before fetching it. Left out where it is 0 or nil (unknown, as remote media store it), and for media from before the size recorded was that of the stored file (see `converted_file_info/2`)
+  defp maybe_put_size(map, %Media{id: id, size: size})
+       when is_integer(size) and size > 0 do
+    if stored_since_cutoff?(id),
+      do: Map.put(map, "size", size),
+      else: map
+  end
+
+  defp maybe_put_size(map, _media), do: map
+
+  # the pixels of the file we serve (see `Bonfire.Files.Media.metadata/1`), so a receiver can reserve its room. Left out for media from before they were recorded after the transformations
+  defp maybe_put_dimensions(map, %Media{id: id} = media) do
+    with true <- stored_since_cutoff?(id),
+         %{"width" => width, "height" => height}
+         when is_integer(width) and is_integer(height) and width > 0 and height > 0 <-
+           Media.metadata(media) do
+      Map.merge(map, %{"width" => width, "height" => height})
+    else
+      _ -> map
+    end
+  end
+
+  defp stored_since_cutoff?(id),
+    do: Bonfire.Common.Settings.IdCutoffs.after?(:media_stored_size_since, id)
 
   @doc """
   Prepare a link-preview `Media` (one that points at a remote URL rather than an uploaded file) as an AS2 `Link` attachment, as FEP-8967 has it: the `Link` carries its `href` and its title as `name` (as AS2's own `Link` does), and what we resolved for the link (title, description, cover image, author, and `type`, which says whether the page plays: `Video`, `Audio` or `Page`) goes in its `preview`.

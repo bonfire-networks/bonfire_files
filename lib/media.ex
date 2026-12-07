@@ -367,6 +367,7 @@ defmodule Bonfire.Files.Media do
         |> Map.new(fn {key, value} -> {to_string(key), value} end)
         |> Map.take(["width", "height", "blurhash"])
         |> Map.merge(metadata || %{})
+        |> put_preset_dimensions(media)
 
       _ ->
         metadata || %{}
@@ -378,6 +379,18 @@ defmodule Bonfire.Files.Media do
   end
 
   def metadata(_), do: %{}
+
+  # an upload records its width and height only where they differ from its definition's preset size (see `Bonfire.Files.Definition`), so a row with none is at the preset
+  defp put_preset_dimensions(%{"width" => _, "height" => _} = metadata, _media), do: metadata
+
+  defp put_preset_dimensions(metadata, media) do
+    with module when not is_nil(module) <- Bonfire.Files.media_module(media),
+         {width, height} <- Bonfire.Common.Utils.maybe_apply(module, :preset_size, []) do
+      Map.put_new(metadata, "width", width) |> Map.put_new("height", height)
+    else
+      _ -> metadata
+    end
+  end
 
   def description(%{metadata: metadata} = _media), do: description(metadata)
 
@@ -1520,17 +1533,13 @@ defmodule Bonfire.Files.Media do
   defp get_by_source_url(url) do
     import Ecto.Query
 
-    # the filter is planned on its own (`offset: 0` stops Postgres folding the subquery into the outer `limit`), so it uses the GIN index whatever the table's statistics say. Folded in, the planner expects a match within the first few rows and picks a sequential scan, which for a url nobody has posted before (no match at all) reads and unpacks every row's metadata: on a large table that was never analyzed, link previews timed out and took the post with them
-    matching =
-      from(m in Media,
-        where: fragment("? -> 'urls' \\? ?", m.metadata, ^url) and is_nil(m.deleted_at),
-        offset: 0
-      )
-
-    from(m in subquery(matching), limit: 1)
-    |> repo().one()
+    # no `limit` here, on purpose: with a `limit` (even over a subquery with `offset: 0`) Postgres expects a match within the first few rows and picks a sequential scan, which for a url nobody has posted before (no match at all) reads and unpacks every row's metadata and made link previews time out on a large table. Without it the `metadata -> 'urls'` GIN index is used. A url is recorded on at most one Media, so this fetches 0 or 1 rows, and the first is taken here
+    from(m in Media,
+      where: fragment("? -> 'urls' \\? ?", m.metadata, ^url) and is_nil(m.deleted_at)
+    )
+    |> repo().all()
     |> case do
-      %Media{} = media -> {:ok, media}
+      [%Media{} = media | _] -> {:ok, media}
       _ -> {:error, :not_found}
     end
   end
