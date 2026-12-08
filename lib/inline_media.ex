@@ -200,7 +200,11 @@ defmodule Bonfire.Files.InlineMedia do
         source <- Enum.uniq([source, String.replace(source, "&", "&amp;")]),
         reduce: html do
       html ->
-        String.replace(html, ~s(src="#{source}"), ~s(src="#{String.replace(local, "&", "&amp;")}"))
+        String.replace(
+          html,
+          ~s(src="#{source}"),
+          ~s(src="#{String.replace(local, "&", "&amp;")}")
+        )
     end
   end
 
