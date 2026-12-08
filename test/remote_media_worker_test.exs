@@ -52,6 +52,20 @@ defmodule Bonfire.Files.RemoteMediaWorkerTest do
     assert {:ok, %Media{file: %Entrepot.Locator{}}} = Media.one(id: row.id)
   end
 
+  test "a `user_id` in the args changes neither what the job does nor its timeout", %{me: me} do
+    row = hotlink(me, URI.to_string(static_server(:s, "image/png", @png)))
+
+    assert RemoteMediaWorker.timeout(%Oban.Job{
+             args: %{"media_id" => row.id, "user_id" => me.id}
+           }) ==
+             RemoteMediaWorker.timeout(%Oban.Job{args: %{"media_id" => row.id}})
+
+    assert :ok = perform_job(RemoteMediaWorker, %{"media_id" => row.id, "user_id" => me.id})
+
+    assert hits() == 1
+    assert {:ok, %Media{file: %Entrepot.Locator{}}} = Media.one(id: row.id)
+  end
+
   test "a refusal cancels the job and leaves the row a hotlink", %{me: me} do
     row = hotlink(me, URI.to_string(static_server(:s, "application/pdf", @pdf)))
 

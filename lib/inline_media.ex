@@ -104,7 +104,7 @@ defmodule Bonfire.Files.InlineMedia do
       for m <- media,
           url = Files.inline_url(e_media(m)),
           is_binary(url),
-          forms = url_forms(url),
+          forms = row_forms(e_media(m), url),
           forms_in_body?(forms, body),
           do: {m, forms}
 
@@ -113,6 +113,8 @@ defmodule Bonfire.Files.InlineMedia do
         %{parts: nil, inline_media: %{}, unplaced: media}
 
       candidates ->
+        body = local_image_sources(body, candidates)
+
         by_form = for {m, forms} <- candidates, form <- forms, into: %{}, do: {form, m}
         parts = Text.markdown_parts(body, Map.keys(by_form), opts)
 
@@ -161,6 +163,67 @@ defmodule Bonfire.Files.InlineMedia do
 
   defp e_media(%{media: %Files.Media{} = media}), do: media
   defp e_media(media), do: media
+
+  # the other URLs a row was fetched from (`metadata["urls"]`, as `Bonfire.Files.Media` records them), eg. the origin of a remote image once the row is cached and its own URL is local: a remote body still names it by that one
+  defp source_forms(%{metadata: %{} = metadata}, url) do
+    urls = Map.get(metadata, "urls") || Map.get(metadata, :urls)
+
+    for source <- List.wrap(urls),
+        is_binary(source),
+        form <- url_forms(source),
+        form != url,
+        uniq: true,
+        do: form
+  end
+
+  defp source_forms(_, _), do: []
+
+  # every URL a body can name a row by: its own, and, when it was fetched from others, those and the URL it is shown from (see `local_image_sources/2`)
+  defp row_forms(media, url) do
+    case source_forms(media, url) do
+      [] -> url_forms(url)
+      sources -> Enum.uniq(url_forms(url) ++ sources ++ url_forms(stored_url(media, url)))
+    end
+  end
+
+  defp stored_url(media, url), do: Bonfire.Common.Media.media_url(media) || url
+
+  # an HTML body shows an image by its `src`, which a remote body sets to the origin: a row that is cached is shown from the URL its attachment is shown from (`Bonfire.Common.Media.media_url/1`), so the origin is never requested
+  defp local_image_sources("<" <> _ = html, candidates) do
+    for {m, _forms} <- candidates,
+        media = e_media(m),
+        url = Files.inline_url(media),
+        local = stored_url(media, url),
+        sources = source_forms(media, url) -- url_forms(local),
+        sources != [],
+        source <- sources,
+        source <- Enum.uniq([source, String.replace(source, "&", "&amp;")]),
+        reduce: html do
+      html ->
+        String.replace(html, ~s(src="#{source}"), ~s(src="#{String.replace(local, "&", "&amp;")}"))
+    end
+  end
+
+  # a markdown body shows an image as `![alt](url)` or `![alt](url "title")`: only images are rewritten, a link to the origin keeps its target
+  defp local_image_sources(markdown, candidates) when is_binary(markdown) do
+    for {m, _forms} <- candidates,
+        media = e_media(m),
+        url = Files.inline_url(media),
+        local = stored_url(media, url),
+        sources = source_forms(media, url) -- url_forms(local),
+        sources != [],
+        source <- sources,
+        reduce: markdown do
+      markdown ->
+        Regex.replace(
+          ~r/(!\[[^\]]*\]\(\s*<?)#{Regex.escape(source)}(?=>?[\s)])/,
+          markdown,
+          fn _, start -> start <> local end
+        )
+    end
+  end
+
+  defp local_image_sources(body, _candidates), do: body
 
   # a body stores our own links as paths (see `absolute_url/1`)
   defp url_forms(url) do

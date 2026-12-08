@@ -40,6 +40,29 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       assert [%{queue: "remote_media"} | _] = all_enqueued(worker: RemoteMediaWorker)
     end
 
+    test "each job carries the given user as `user_id`, next to its `media_id`, and none when no user is given" do
+      me = fake_user!()
+      other = fake_user!()
+      a = row(me, "https://example.com/uid-a.png")
+      b = row(me, "https://example.com/uid-b.png")
+
+      assert [_] = RemoteMedia.queue(a, user_id: other.id)
+
+      assert [%{args: %{"media_id" => media_id, "user_id" => user_id}}] =
+               all_enqueued(worker: RemoteMediaWorker)
+
+      assert media_id == a.id
+      assert user_id == other.id
+
+      assert [_] = RemoteMedia.queue(b)
+
+      assert %{args: args} =
+               all_enqueued(worker: RemoteMediaWorker)
+               |> Enum.find(&(&1.args["media_id"] == b.id))
+
+      assert args == %{"media_id" => b.id}
+    end
+
     test "no job for a row that has its file" do
       import Bonfire.Files.RemoteTestServers
       use_real_http_adapter()

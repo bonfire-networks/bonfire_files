@@ -8,15 +8,24 @@ defmodule Bonfire.Files.RemoteMedia do
   alias Bonfire.Files.Media
   alias Bonfire.Files.RemoteMediaWorker
 
-  @doc "Queues a job for each Media row in `uploaded_media` (a row, or a list of them, possibly nested and holding `nil`) that is a link to a remote file with nothing stored, and whose media type has a definition (a link preview has none). Returns the results of the inserts."
-  def queue(uploaded_media) do
+  @doc "Queues a job for each Media row in `uploaded_media` (a row, or a list of them, possibly nested and holding `nil`) that is a link to a remote file with nothing stored, and whose media type has a definition (a link preview has none). Returns the results of the inserts.
+
+  With the `:user_id` option, each job carries it as `user_id` in its args: the local user the file is for, so the job shows on that user's own status page. The worker ignores it."
+  def queue(uploaded_media, opts \\ []) do
     uploaded_media
     |> List.wrap()
     |> List.flatten()
     |> Enum.filter(&needs_file?/1)
     |> Enum.map(
-      &Bonfire.Common.TestInstanceRepo.oban_insert(RemoteMediaWorker.new(%{"media_id" => &1.id}))
+      &Bonfire.Common.TestInstanceRepo.oban_insert(RemoteMediaWorker.new(job_args(&1, opts)))
     )
+  end
+
+  defp job_args(media, opts) do
+    case opts[:user_id] do
+      nil -> %{"media_id" => media.id}
+      user_id -> %{"media_id" => media.id, "user_id" => user_id}
+    end
   end
 
   # a row found by URL that holds a stored file (of the same definition, see `Media.reusable?/2`) needs no job
