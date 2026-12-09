@@ -8,6 +8,11 @@ defmodule Bonfire.Files.ImageUploader do
 
   use Bonfire.Files.Definition
 
+  Settings.declare_settings_category(:media,
+    name: l("Files & media"),
+    description: l("Limits on the files members upload.")
+  )
+
   @versions [:default]
 
   # def transform(:original, _), do: :noaction
@@ -79,7 +84,21 @@ defmodule Bonfire.Files.ImageUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size]),
+      Config.declare_and_get(
+        [
+          category: :media,
+          name: l("Maximum file size of uploads like avatars or banners (MB)"),
+          description:
+            l(
+              "Note that they will be automatically resized on the server, so a higher limit here may be reasonable."
+            ),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer
+        ],
+        [:bonfire_files, :max_user_images_file_size],
+        nil
+      ),
       5
     )
   end
