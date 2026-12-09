@@ -34,7 +34,7 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       b = row(me, "https://example.com/b.png")
       link = row(me, "https://example.com/page", "link", DocumentUploader)
 
-      assert [_, _] = RemoteMedia.queue([a, [b, nil], link, nil])
+      assert [_, _] = RemoteMedia.queue([a, [b, nil], link, nil], scope: :direct)
 
       assert queued_ids() == Enum.sort([a.id, b.id])
       assert [%{queue: "remote_media"} | _] = all_enqueued(worker: RemoteMediaWorker)
@@ -46,7 +46,7 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       a = row(me, "https://example.com/uid-a.png")
       b = row(me, "https://example.com/uid-b.png")
 
-      assert [_] = RemoteMedia.queue(a, user_id: other.id)
+      assert [_] = RemoteMedia.queue(a, scope: :direct, user_id: other.id)
 
       assert [%{args: %{"media_id" => media_id, "user_id" => user_id}}] =
                all_enqueued(worker: RemoteMediaWorker)
@@ -54,7 +54,7 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       assert media_id == a.id
       assert user_id == other.id
 
-      assert [_] = RemoteMedia.queue(b)
+      assert [_] = RemoteMedia.queue(b, scope: :direct)
 
       assert %{args: args} =
                all_enqueued(worker: RemoteMediaWorker)
@@ -73,9 +73,123 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       filled = row(me, URI.to_string(static_server(:s, "image/png", png)))
       assert {:ok, filled} = Files.cache_remote(filled)
 
-      assert [] == RemoteMedia.queue(filled)
-      assert [] == RemoteMedia.queue([])
+      assert [] == RemoteMedia.queue(filled, scope: :direct)
+      assert [] == RemoteMedia.queue([], scope: :direct)
       assert queued_ids() == []
+    end
+
+    test "the scope and the knobs decide, per row and per kind" do
+      alias Bonfire.Common.Config
+      alias Bonfire.Files.RemoteMediaPresets
+
+      Config.put([RemoteMediaPresets, :preset], :default)
+      Config.put([RemoteMediaPresets, :values], %{})
+
+      on_exit(fn ->
+        Config.put([RemoteMediaPresets, :preset], :default)
+        Config.put([RemoteMediaPresets, :values], %{})
+      end)
+
+      me = fake_user!()
+      image = row(me, "https://example.com/scope.png")
+      video = row(me, "https://example.com/scope.mp4", "video/mp4", Bonfire.Files.VideoUploader)
+      pdf = row(me, "https://example.com/scope.pdf", "application/pdf", DocumentUploader)
+      rows = [image, video, pdf]
+
+      # the baseline keeps private media here and loads public media from its origin
+      assert [] == RemoteMedia.queue(rows, scope: :public)
+      assert queued_ids() == []
+
+      assert [_, _, _] = RemoteMedia.queue(rows, scope: :direct)
+      assert queued_ids() == Enum.sort([image.id, video.id, pdf.id])
+
+      assert [_, _, _] = RemoteMedia.queue(rows, scope: :non_public)
+
+      # a preset that keeps a copy of everything, but not of public videos
+      Config.put([RemoteMediaPresets, :preset], :all)
+      Config.put([RemoteMediaPresets, :values], %{public_video: :origin})
+      assert [_, _] = RemoteMedia.queue(rows, scope: :public)
+
+      # no scope, or one that is unknown, loads from the origin
+      assert [] == RemoteMedia.queue(rows, scope: nil)
+      assert [] == RemoteMedia.queue(rows)
+    end
+  end
+
+  describe "marking the rows a page shows as links" do
+    alias Bonfire.Common.Config
+    alias Bonfire.Files
+    alias Bonfire.Files.{DocumentUploader, ImageUploader, RemoteMedia, RemoteMediaPresets}
+
+    setup do
+      # Config is global: start from the default preset
+      Config.put([RemoteMediaPresets, :preset], :default)
+      Config.put([RemoteMediaPresets, :values], %{})
+
+      on_exit(fn ->
+        Config.put([RemoteMediaPresets, :preset], :default)
+        Config.put([RemoteMediaPresets, :values], %{})
+      end)
+
+      {:ok, me: fake_user!()}
+    end
+
+    defp hotlink_row(me, url, media_type \\ "image/png", module \\ ImageUploader) do
+      assert {:ok, row} =
+               Files.save_url_as_media(
+                 me,
+                 url,
+                 %{media_type: media_type, client_name: url},
+                 module
+               )
+
+      row
+    end
+
+    test "a row to be cached and not yet stored is pending, in a list or alone", %{me: me} do
+      a = hotlink_row(me, "https://example.com/pend-a.png")
+      b = hotlink_row(me, "https://example.com/pend-b.png")
+
+      refute RemoteMedia.pending?(a)
+
+      assert [pa, pb] = RemoteMedia.mark_pending([a, b], :direct)
+      assert RemoteMedia.pending?(pa) and RemoteMedia.pending?(pb)
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(a, :non_public))
+      # the mark is in memory only
+      refute RemoteMedia.pending?(a)
+    end
+
+    test "not a row the knobs load from its origin, nor a link preview, a nil scope, or a row that has its file",
+         %{me: me} do
+      image = hotlink_row(me, "https://example.com/pend-c.png")
+      link = hotlink_row(me, "https://example.com/pend-page", "link", DocumentUploader)
+
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(image, :public))
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(image, nil))
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(link, :direct))
+
+      Config.put([RemoteMediaPresets, :preset], :all)
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(image, :public))
+
+      stored = %{image | file: %{id: "x"}, path: "data/uploads/x.png"}
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(stored, :direct))
+    end
+
+    test "not a row made before the feature: its id sorts before the recorded cutoff", %{me: me} do
+      image = hotlink_row(me, "https://example.com/pend-d.png")
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(image, :direct))
+
+      Process.put(
+        [
+          :bonfire_common,
+          Bonfire.Common.Settings.IdCutoffs,
+          :recorded,
+          :remote_media_presets_since
+        ],
+        "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+      )
+
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(image, :direct))
     end
   end
 

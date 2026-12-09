@@ -57,7 +57,8 @@ defmodule Bonfire.Files.DataMigrations.MigrateWaffleEraFilesTest do
 
     on_exit(fn ->
       File.rm_rf!("data/uploads/#{creator.id}")
-      File.rm_rf!("data/uploads/#{opts[:file_creator]}")
+      # without the option this path is the uploads root itself, which dev shares
+      if opts[:file_creator], do: File.rm_rf!("data/uploads/#{opts[:file_creator]}")
     end)
 
     %{id: media.id, path: path, creator_id: creator.id, name: name, media: media}

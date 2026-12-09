@@ -23,8 +23,7 @@ defmodule Bonfire.Files.InlineMedia do
           |> MapSet.new(&absolute_url/1)
 
         for media <- media_list,
-            url = Files.inline_url(media),
-            MapSet.member?(placed, url),
+            Enum.any?(forms(media), &MapSet.member?(placed, absolute_url(&1))),
             do: Enums.id(media)
     end
   end
@@ -64,8 +63,7 @@ defmodule Bonfire.Files.InlineMedia do
   def url_map(media, body) do
     for m <- placed(media, body),
         media = e_media(m),
-        url = Files.inline_url(media),
-        key <- url_forms(url),
+        key <- forms(media),
         into: %{},
         do: {key, media}
   end
@@ -102,9 +100,8 @@ defmodule Bonfire.Files.InlineMedia do
 
     candidates =
       for m <- media,
-          url = Files.inline_url(e_media(m)),
-          is_binary(url),
-          forms = row_forms(e_media(m), url),
+          forms = forms(m),
+          forms != [],
           forms_in_body?(forms, body),
           do: {m, forms}
 
@@ -115,10 +112,13 @@ defmodule Bonfire.Files.InlineMedia do
       candidates ->
         body = local_image_sources(body, candidates)
 
+        # the images the body names, before those of a row not stored yet become links: such a row is placed there, so it isn't also listed
+        images = Text.image_urls(body)
+        body = pending_images_as_links(body, candidates)
+
         by_form = for {m, forms} <- candidates, form <- forms, into: %{}, do: {form, m}
         parts = Text.markdown_parts(body, Map.keys(by_form), opts)
 
-        images = Text.image_urls(body)
         shown = for({:url, url} <- parts, do: url) ++ images ++ Enum.map(images, &absolute_url/1)
 
         placed = for url <- shown, m = by_form[url], uniq: true, do: m
@@ -142,12 +142,7 @@ defmodule Bonfire.Files.InlineMedia do
     do: %{parts: nil, inline_media: %{}, unplaced: List.wrap(media)}
 
   # an HTML body (a remote one, an import) places its media where it shows it as an image, or links to it (as a URL in a local body does): `Bonfire.Common.Text.html_parts/3` cuts it there, and the `&` in a URL is stored as `&amp;`
-  defp in_body?(m, body) do
-    case Files.inline_url(e_media(m)) do
-      url when is_binary(url) -> forms_in_body?(url_forms(url), body)
-      _ -> false
-    end
-  end
+  defp in_body?(m, body), do: forms_in_body?(forms(m), body)
 
   defp forms_in_body?(forms, "<" <> _ = html) do
     attributes =
@@ -177,6 +172,16 @@ defmodule Bonfire.Files.InlineMedia do
   end
 
   defp source_forms(_, _), do: []
+
+  # every URL a body can name a media (or an attachment row) by, none for one with no URL: what `split/3`, `placed/2`, `url_map/2` and `inline_ids/2` all match a body against
+  defp forms(media) do
+    media = e_media(media)
+
+    case Files.inline_url(media) do
+      url when is_binary(url) -> row_forms(media, url)
+      _ -> []
+    end
+  end
 
   # every URL a body can name a row by: its own, and, when it was fetched from others, those and the URL it is shown from (see `local_image_sources/2`)
   defp row_forms(media, url) do
@@ -228,6 +233,50 @@ defmodule Bonfire.Files.InlineMedia do
   end
 
   defp local_image_sources(body, _candidates), do: body
+
+  # a row that is to be stored here and is not yet (see `Bonfire.Files.RemoteMedia.pending?/1`) has no stored URL to show its image from: the body's image of it, which names the origin, becomes a link to it, so that nothing is requested from the origin
+  defp pending_images_as_links(body, candidates) when is_binary(body) do
+    for {m, _forms} <- candidates,
+        media = e_media(m),
+        Files.RemoteMedia.pending?(media),
+        url = Files.inline_url(media),
+        source <- Enum.uniq(url_forms(url) ++ source_forms(media, url)),
+        reduce: body do
+      body -> image_as_link(body, source)
+    end
+  end
+
+  defp image_as_link("<" <> _ = html, source) do
+    for source <- Enum.uniq([source, String.replace(source, "&", "&amp;")]), reduce: html do
+      html ->
+        Regex.replace(
+          ~r/<img\b(?=[^>]*\ssrc="#{Regex.escape(source)}")[^>]*>/,
+          html,
+          fn tag ->
+            alt = with [_, alt] <- Regex.run(~r/\salt="([^"]*)"/, tag), do: alt
+            ~s(<a href="#{source}">#{link_text(alt, source)}</a>)
+          end
+        )
+    end
+  end
+
+  defp image_as_link(markdown, source) do
+    Regex.replace(
+      ~r/!\[([^\]]*)\]\((\s*<?)#{Regex.escape(source)}(?=>?[\s)])/,
+      markdown,
+      fn _, alt, start -> "[#{link_text(alt, source)}](" <> start <> source end
+    )
+  end
+
+  # the image's alt text, else the file's name
+  defp link_text(alt, _source) when is_binary(alt) and alt != "", do: alt
+
+  defp link_text(_, source) do
+    case source |> URI.parse() |> Map.get(:path) |> Kernel.||("") |> Path.basename() do
+      "" -> Plug.HTML.html_escape(source)
+      name -> Plug.HTML.html_escape(name)
+    end
+  end
 
   # a body stores our own links as paths (see `absolute_url/1`)
   defp url_forms(url) do
