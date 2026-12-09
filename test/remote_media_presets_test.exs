@@ -1,0 +1,260 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+defmodule Bonfire.Files.RemoteMediaPresetsTest do
+  @moduledoc """
+  Where the media of other servers is kept, per scope and kind: the knobs, the presets over them, and the one function that answers for a row.
+  """
+  use Bonfire.DataCase, async: false
+  @moduletag :backend
+
+  require Repatch
+
+  alias Bonfire.Common.Config
+  alias Bonfire.Files.Media
+  alias Bonfire.Files.RemoteMediaPresets
+
+  @scopes [:direct, :non_public, :public]
+  @kinds [:image, :video, :audio, :document]
+
+  setup do
+    # Config is global: start each test from a clean slate
+    Config.put([RemoteMediaPresets, :preset], :default)
+    Config.put([RemoteMediaPresets, :values], %{})
+
+    on_exit(fn ->
+      Config.put([RemoteMediaPresets, :preset], :default)
+      Config.put([RemoteMediaPresets, :values], %{})
+    end)
+
+    :ok
+  end
+
+  defp row(media_type), do: %Media{media_type: media_type, path: "https://other.local/a"}
+
+  describe "knobs and baseline" do
+    test "there is a knob per scope and kind" do
+      assert RemoteMediaPresets.knobs() |> Enum.sort() ==
+               for(scope <- @scopes, kind <- @kinds, do: :"#{scope}_#{kind}") |> Enum.sort()
+
+      assert length(RemoteMediaPresets.knobs()) == 12
+    end
+
+    test "private media is cached here and public media is loaded from its origin (no FASP supports any yet)" do
+      baseline = RemoteMediaPresets.baseline()
+
+      for kind <- @kinds do
+        assert baseline[:"direct_#{kind}"] == :local_cache
+        assert baseline[:"non_public_#{kind}"] == :local_cache
+        assert baseline[:"public_#{kind}"] == :origin
+      end
+    end
+
+    test "the baseline is worked out when read: a FASP that supports public video changes only that knob" do
+      Repatch.patch(RemoteMediaPresets, :fasp_supports?, [mode: :local], fn scope, kind ->
+        {scope, kind} == {:public, :video}
+      end)
+
+      baseline = RemoteMediaPresets.baseline()
+      assert baseline.public_video == :fasp_cache
+      assert baseline.public_image == :origin
+      assert baseline.direct_video == :local_cache
+      assert Enum.count(baseline, fn {_, v} -> v == :fasp_cache end) == 1
+    end
+  end
+
+  describe "normalize_value/2" do
+    test "accepts the three values, as atoms or strings" do
+      assert RemoteMediaPresets.normalize_value(:public_image, :origin) == :origin
+      assert RemoteMediaPresets.normalize_value(:public_image, "local_cache") == :local_cache
+      assert RemoteMediaPresets.normalize_value(:public_image, :fasp_cache) == :fasp_cache
+    end
+
+    test "drops anything else" do
+      assert is_nil(RemoteMediaPresets.normalize_value(:public_image, "nope"))
+      assert is_nil(RemoteMediaPresets.normalize_value(:public_image, nil))
+      assert is_nil(RemoteMediaPresets.normalize_value(:public_image, 3))
+    end
+  end
+
+  describe "presets" do
+    defp effective(preset) do
+      Config.put([RemoteMediaPresets, :preset], preset)
+      RemoteMediaPresets.effective()
+    end
+
+    test ":default is the baseline" do
+      assert effective(:default) == RemoteMediaPresets.baseline()
+    end
+
+    test ":origin loads everything from where it was posted" do
+      assert effective(:origin) |> Map.values() |> Enum.uniq() == [:origin]
+    end
+
+    test ":private keeps private media here and loads public media from its origin, FASP or not" do
+      Repatch.patch(RemoteMediaPresets, :fasp_supports?, [mode: :local], fn _, _ -> true end)
+      effective = effective(:private)
+
+      for kind <- @kinds do
+        assert effective[:"direct_#{kind}"] == :local_cache
+        assert effective[:"non_public_#{kind}"] == :local_cache
+        assert effective[:"public_#{kind}"] == :origin
+      end
+    end
+
+    test ":all keeps a copy of everything" do
+      assert effective(:all) |> Map.values() |> Enum.uniq() == [:local_cache]
+    end
+
+    test ":custom is the stored values only" do
+      Config.put([RemoteMediaPresets, :values], %{public_image: :local_cache})
+      effective = effective(:custom)
+      assert effective == %{public_image: :local_cache}
+    end
+
+    test "a stored value wins over the preset; an unknown knob and an unknown preset are dropped" do
+      Config.put([RemoteMediaPresets, :values], %{public_image: :local_cache, nonsense: :origin})
+      effective = effective(:origin)
+      assert effective.public_image == :local_cache
+      assert effective.public_video == :origin
+      refute Map.has_key?(effective, :nonsense)
+
+      assert effective(:made_up) == RemoteMediaPresets.effective()
+      assert RemoteMediaPresets.current_preset() == :default
+    end
+
+    test "the presets are in config, in order" do
+      assert Config.get([RemoteMediaPresets, :preset_names]) == [
+               :default,
+               :origin,
+               :private,
+               :all,
+               :custom
+             ]
+    end
+  end
+
+  describe "declared settings" do
+    alias Bonfire.Common.ConfigSettingsRegistry
+    alias Bonfire.Common.Settings
+
+    test "the preset and the stored values are declared, so the settings page lists them" do
+      assert [_ | _] =
+               preset =
+               ConfigSettingsRegistry.declaration([:bonfire_files, RemoteMediaPresets, :preset])
+
+      assert preset[:type] == {:enum, ~w(default origin private all custom)}
+      assert preset[:scopes] == [:instance]
+      assert is_binary(preset[:name])
+
+      # each choice of the dropdown has its own text, not the stored value
+      labels = preset[:labels]
+      assert is_map(labels)
+      assert Map.keys(labels) |> Enum.sort() == ~w(all custom default origin private)
+
+      for {value, label} <- labels do
+        assert is_binary(label) and label != "" and label != value
+      end
+
+      assert [_ | _] =
+               values =
+               ConfigSettingsRegistry.declaration([:bonfire_files, RemoteMediaPresets, :values])
+
+      assert values[:type] == :map
+      assert values[:scopes] == [:instance]
+    end
+
+    test "a preset outside the enum is refused, one of them is stored" do
+      assert {:error, _} =
+               Settings.put([RemoteMediaPresets, :preset], "nonsense",
+                 scope: :instance,
+                 skip_boundary_check: true
+               )
+
+      assert {:ok, _} =
+               Settings.put([RemoteMediaPresets, :preset], "origin",
+                 scope: :instance,
+                 skip_boundary_check: true
+               )
+
+      assert RemoteMediaPresets.current_preset() == :origin
+    end
+  end
+
+  describe "kind/1" do
+    test "is the top-level type of the media type, or document for the other types a definition takes" do
+      assert RemoteMediaPresets.kind(row("image/png")) == :image
+      assert RemoteMediaPresets.kind(row("video/mp4")) == :video
+      assert RemoteMediaPresets.kind(row("audio/ogg")) == :audio
+      assert RemoteMediaPresets.kind(row("application/pdf")) == :document
+    end
+
+    test "is nil for a link preview and for no type" do
+      assert is_nil(RemoteMediaPresets.kind(row("link")))
+      assert is_nil(RemoteMediaPresets.kind(row("video/embed")))
+      assert is_nil(RemoteMediaPresets.kind(row("audio/embed")))
+      assert is_nil(RemoteMediaPresets.kind(row(nil)))
+    end
+  end
+
+  describe "decision/2" do
+    test "answers from the knob of the row's scope and kind" do
+      assert RemoteMediaPresets.decision(:direct, row("image/png")) == :local_cache
+      assert RemoteMediaPresets.decision(:non_public, row("audio/ogg")) == :local_cache
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :origin
+    end
+
+    test "follows the preset, and the stored value of one knob" do
+      Config.put([RemoteMediaPresets, :preset], :all)
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :local_cache
+
+      Config.put([RemoteMediaPresets, :values], %{public_video: :fasp_cache})
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :fasp_cache
+    end
+
+    test "a link preview, an unknown scope or no scope is loaded from the origin whatever the knobs" do
+      Config.put([RemoteMediaPresets, :preset], :all)
+      assert RemoteMediaPresets.decision(:direct, row("link")) == :origin
+      assert RemoteMediaPresets.decision(:elsewhere, row("image/png")) == :origin
+      assert RemoteMediaPresets.decision(nil, row("image/png")) == :origin
+    end
+  end
+
+  describe "scope/2" do
+    test "a Message is direct, boundary or not" do
+      assert RemoteMediaPresets.scope(nil, Bonfire.Data.Social.Message) == :direct
+
+      assert RemoteMediaPresets.scope(:skip_boundary_check, Bonfire.Data.Social.Message) ==
+               :direct
+    end
+
+    test "a boundary whose preset is the public one is public, another preset is non-public" do
+      public_acl_id =
+        Bonfire.Boundaries.Acls.preset_acl_ids("public", Config.get!(:preset_acls_match))
+        |> List.first()
+
+      public = %{
+        object_id: "x",
+        verbs: [:read],
+        preset: %Bonfire.Data.AccessControl.Acl{id: public_acl_id}
+      }
+
+      mentions = %{
+        object_id: "x",
+        verbs: [:read],
+        preset: %Bonfire.Data.AccessControl.Acl{id: Needle.UID.generate()}
+      }
+
+      assert RemoteMediaPresets.scope(public, Bonfire.Data.Social.Post) == :public
+      assert RemoteMediaPresets.scope(mentions, Bonfire.Data.Social.Post) == :non_public
+    end
+
+    test "no boundary, none loaded, or none with a preset is public (loaded from the origin as before)" do
+      assert RemoteMediaPresets.scope(nil, Bonfire.Data.Social.Post) == :public
+      assert RemoteMediaPresets.scope(:skip_boundary_preload, Bonfire.Data.Social.Post) == :public
+
+      assert RemoteMediaPresets.scope(
+               %{object_id: "x", verbs: [], preset: nil},
+               Bonfire.Data.Social.Post
+             ) == :public
+    end
+  end
+end
