@@ -239,5 +239,29 @@ defmodule Bonfire.Files.Test do
       assert {:error, _} = Media.one(id: upload.id)
       # refute Bonfire.Common.Media.image_url(upload)
     end
+
+    test "of a user's avatar keeps their profile, with no avatar" do
+      %{user: user, upload: upload} = fake_user_with_avatar!()
+      name = Bonfire.Common.Repo.get!(Bonfire.Data.Social.Profile, user.id).name
+      assert Bonfire.Common.Repo.get!(Bonfire.Data.Social.Profile, user.id).icon_id == upload.id
+
+      assert {:ok, _} = Media.hard_delete(IconUploader, upload, current_user: user)
+
+      assert %{name: ^name, icon_id: nil} =
+               Bonfire.Common.Repo.get(Bonfire.Data.Social.Profile, user.id)
+    end
+
+    test "of a user's banner keeps their profile, with no banner" do
+      user = fake_user!()
+      name = Bonfire.Common.Repo.get!(Bonfire.Data.Social.Profile, user.id).name
+      assert {:ok, upload} = Files.upload(ImageUploader, user, image_file())
+      assert {:ok, _} = Bonfire.Me.Profiles.set_profile_image(:banner, user, upload)
+      assert Bonfire.Common.Repo.get!(Bonfire.Data.Social.Profile, user.id).image_id == upload.id
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, upload, current_user: user)
+
+      assert %{name: ^name, image_id: nil} =
+               Bonfire.Common.Repo.get(Bonfire.Data.Social.Profile, user.id)
+    end
   end
 end

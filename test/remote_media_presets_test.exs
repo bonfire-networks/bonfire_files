@@ -141,14 +141,15 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
                preset =
                ConfigSettingsRegistry.declaration([:bonfire_files, RemoteMediaPresets, :preset])
 
-      assert preset[:type] == {:enum, ~w(default origin private all custom)}
+      # `custom` is not offered: the page has no control for the per-kind values yet, and with none stored it loads everything from its origin
+      assert preset[:type] == {:enum, ~w(default origin private all)}
       assert preset[:scopes] == [:instance]
       assert is_binary(preset[:name])
 
       # each choice of the dropdown has its own text, not the stored value
       labels = preset[:labels]
       assert is_map(labels)
-      assert Map.keys(labels) |> Enum.sort() == ~w(all custom default origin private)
+      assert Map.keys(labels) |> Enum.sort() == ~w(all default origin private)
 
       for {value, label} <- labels do
         assert is_binary(label) and label != "" and label != value
@@ -165,6 +166,12 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
     test "a preset outside the enum is refused, one of them is stored" do
       assert {:error, _} =
                Settings.put([RemoteMediaPresets, :preset], "nonsense",
+                 scope: :instance,
+                 skip_boundary_check: true
+               )
+
+      assert {:error, _} =
+               Settings.put([RemoteMediaPresets, :preset], "custom",
                  scope: :instance,
                  skip_boundary_check: true
                )

@@ -27,7 +27,8 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         "Where the media of other servers is kept: loaded from where it was posted, or stored on this instance."
       ),
     scopes: [:instance],
-    type: {:enum, ~w(default origin private all custom)},
+    # TODO: offer `custom` once the page has a control for the per-kind values: with none stored it loads everything from its origin (it still works when set in config)
+    type: {:enum, ~w(default origin private all)},
     labels: %{
       "default" =>
         l(
@@ -38,8 +39,8 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         l(
           "Keep private media here, load public media from where it was posted, never through a media service"
         ),
-      "all" => l("Keep a copy of all media here"),
-      "custom" => l("Custom, set per kind of media")
+      "all" => l("Keep a copy of all media here")
+      # "custom" => l("Custom, set per kind of media")
     }
   )
 
