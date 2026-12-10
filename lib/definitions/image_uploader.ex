@@ -94,7 +94,8 @@ defmodule Bonfire.Files.ImageUploader do
             ),
           scopes: [:instance],
           access: [read: :edit],
-          type: :integer
+          type: :integer,
+          min: 1
         ],
         [:bonfire_files, :max_user_images_file_size],
         nil
