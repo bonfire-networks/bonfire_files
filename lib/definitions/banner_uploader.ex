@@ -27,20 +27,36 @@ defmodule Bonfire.Files.BannerUploader do
   # Default to 1500x500 (a true 3:1 ratio matching the profile hero's `aspect-[3/1]`)
   # so banners stay sharp on wide/retina displays. Resizing only ever shrinks, never
   # upscales, so smaller uploads are left untouched.
-  def max_width(scope \\ nil),
+  def max_width(_scope \\ nil),
     do:
-      Settings.get([Bonfire.Files, :max_sizes, :banner, :width], 1500,
-        context: scope,
-        name: l("Banner max width"),
-        description: l("Set a maximum width for automatically resizing banner images")
+      Config.declare_and_get(
+        [
+          category: :image_sizes,
+          name: l("Maximum width of banner images (pixels)"),
+          description: l("Set a maximum width for automatically resizing banner images."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [Bonfire.Files, :max_sizes, :banner, :width],
+        1500
       )
 
-  def max_height(scope \\ nil),
+  def max_height(_scope \\ nil),
     do:
-      Settings.get([Bonfire.Files, :max_sizes, :banner, :height], 500,
-        context: scope,
-        name: l("Banner max height"),
-        description: l("Set a maximum height for automatically resizing banner images")
+      Config.declare_and_get(
+        [
+          category: :image_sizes,
+          name: l("Maximum height of banner images (pixels)"),
+          description: l("Set a maximum height for automatically resizing banner images."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [Bonfire.Files, :max_sizes, :banner, :height],
+        500
       )
 
   def preset_size, do: {max_width(), max_height()}
@@ -63,7 +79,7 @@ defmodule Bonfire.Files.BannerUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size]),
+      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
       5
     )
   end

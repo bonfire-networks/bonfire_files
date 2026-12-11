@@ -65,20 +65,37 @@ defmodule Bonfire.Files.VideoUploader do
   # small timeout, enough only for small videos (need to refactor to convert videos async instead)
   def transform_timeout, do: 30_000
 
-  def max_width(scope \\ nil),
+  def max_width(_scope \\ nil),
     do:
-      Settings.get([Bonfire.Files, :max_sizes, :video, :width], 644,
-        scope: scope,
-        name: l("Video thumbnail generation max width"),
-        unit: "pixels"
+      Config.declare_and_get(
+        [
+          category: :image_sizes,
+          name: l("Maximum width of video thumbnails (pixels)"),
+          description: l("The width that the thumbnail generated for a video is resized to fit."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [Bonfire.Files, :max_sizes, :video, :width],
+        644
       )
 
-  def max_height(scope \\ nil),
+  def max_height(_scope \\ nil),
     do:
-      Settings.get([Bonfire.Files, :max_sizes, :video, :height], 362,
-        scope: scope,
-        name: l("Video thumbnail generation max height"),
-        unit: "pixels"
+      Config.declare_and_get(
+        [
+          category: :image_sizes,
+          name: l("Maximum height of video thumbnails (pixels)"),
+          description:
+            l("The height that the thumbnail generated for a video is resized to fit."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [Bonfire.Files, :max_sizes, :video, :height],
+        362
       )
 
   def prefix_dir() do
@@ -102,7 +119,20 @@ defmodule Bonfire.Files.VideoUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_video_file_size]),
+      Config.declare_and_get(
+        [
+          category: :upload_limits,
+          name: l("Maximum file size of video uploads (MB)"),
+          description: l("The limit for each video a member uploads."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [:bonfire_files, :max_user_video_file_size],
+        20,
+        default_from_env: "UPLOAD_LIMIT_VIDEOS"
+      ),
       # MB
       20
     )

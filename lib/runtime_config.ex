@@ -160,24 +160,13 @@ defmodule Bonfire.Files.RuntimeConfig do
       strip_author_metadata: System.get_env("STRIP_IMAGE_AUTHOR_METADATA") in @yes?,
       image_media_types: media.global.image_media_types,
       image_media_extensions: media.global.image_media_extensions,
-      max_upload_size: System.get_env("UPLOAD_LIMIT", "20") |> String.to_integer(),
-      max_user_images_file_size:
-        System.get_env("UPLOAD_LIMIT_IMAGES", "5") |> String.to_integer(),
-      max_user_video_file_size:
-        System.get_env("UPLOAD_LIMIT_VIDEOS", "20") |> String.to_integer(),
-      # in megapixels: an image declaring more is refused before anything decodes it
-      max_image_megapixels:
-        System.get_env("UPLOAD_LIMIT_IMAGE_MEGAPIXELS", "100") |> String.to_integer(),
+      # the upload limits and the image box come from the environment where each is read and declared (`default_from_env:`): `UPLOAD_LIMIT`, `UPLOAD_LIMIT_IMAGES`, `UPLOAD_LIMIT_VIDEOS`, `UPLOAD_LIMIT_IMAGE_MEGAPIXELS`, `IMAGE_MAX_W` and `IMAGE_MAX_H`
       all_allowed_media_types: media.global.all_allowed_media_types,
       all_allowed_media_extensions: media.global.all_allowed_media_extensions
 
     for {uploader, opts} <- media.uploaders do
       config :bonfire_files, uploader, opts
     end
-
-    config :bonfire_files, Bonfire.Files.ImageUploader,
-      max_width: System.get_env("IMAGE_MAX_W", "700"),
-      max_height: System.get_env("IMAGE_MAX_H", "700")
 
     # what a media feed's rows (one per `Media`) show: each file as a post shows it, one per row, as `/media` does (only the composer's media picker lays them out in a grid). A preset without it shows its rows as link cards
     media_feed_assigns = [custom_preview: Bonfire.UI.Social.Activity.MediaTileLive]

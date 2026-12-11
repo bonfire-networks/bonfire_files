@@ -44,6 +44,23 @@ defmodule Bonfire.Files.DocumentUploader do
 
   @impl true
   def max_file_size do
-    Files.normalise_size(Bonfire.Common.Config.get([:bonfire_files, :max_upload_size]), 8)
+    Files.normalise_size(
+      Config.declare_and_get(
+        [
+          category: :upload_limits,
+          name: l("Maximum file size of uploads like documents (MB)"),
+          description:
+            l("The limit for the files attached to a post that are not images or videos."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [:bonfire_files, :max_upload_size],
+        20,
+        default_from_env: "UPLOAD_LIMIT"
+      ),
+      8
+    )
   end
 end

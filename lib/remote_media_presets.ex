@@ -27,6 +27,7 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         "Where the media of other servers is kept: loaded from where it was posted, or stored on this instance."
       ),
     scopes: [:instance],
+    category: :media,
     # TODO: offer `custom` once the page has a control for the per-kind values: with none stored it loads everything from its origin (it still works when set in config)
     type: {:enum, ~w(default origin private all)},
     labels: %{
@@ -51,6 +52,7 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         "Where each kind of media from other servers is kept, for direct messages, non-public posts and public posts."
       ),
     scopes: [:instance],
+    category: :media,
     type: :map
   )
 

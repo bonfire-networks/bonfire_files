@@ -45,8 +45,16 @@ defmodule Bonfire.Files.EmojiUploader do
 
   @doc "The width and height (in pixels) an emoji is shrunk to fit within."
   def max_size do
-    Bonfire.Common.Config.get_ext(
-      :bonfire_files,
+    Config.declare_and_get(
+      [
+        category: :image_sizes,
+        name: l("Maximum width and height of custom emoji (pixels)"),
+        description: l("An emoji bigger than this is shrunk to fit it."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :integer,
+        min: 1
+      ],
       [__MODULE__, :max_size],
       128
     )
@@ -80,7 +88,7 @@ defmodule Bonfire.Files.EmojiUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size]),
+      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
       0.2
     )
   end

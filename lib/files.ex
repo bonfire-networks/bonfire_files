@@ -384,7 +384,22 @@ defmodule Bonfire.Files do
 
   @doc "Refuses an image that declares more pixels than `:max_image_megapixels` allows: it can declare far more than its file size suggests, and the thumbnailers allocate for all of them."
   def check_pixel_cap(%{media_type: "image/" <> _}, path) do
-    max_pixels = Config.get([:bonfire_files, :max_image_megapixels], 100) * 1_000_000
+    max_pixels =
+      Config.declare_and_get(
+        [
+          category: :upload_limits,
+          name: l("Maximum size of uploaded images (megapixels)"),
+          description:
+            l("An image that declares more pixels than this is refused before it is decoded."),
+          scopes: [:instance],
+          access: [read: :edit],
+          type: :integer,
+          min: 1
+        ],
+        [:bonfire_files, :max_image_megapixels],
+        100,
+        default_from_env: "UPLOAD_LIMIT_IMAGE_MEGAPIXELS"
+      ) * 1_000_000
 
     case Bonfire.Files.MediaEdit.declared_pixels(path) do
       pixels when is_integer(pixels) and pixels > max_pixels ->

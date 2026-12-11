@@ -402,8 +402,7 @@ defmodule Bonfire.Files.MediaEdit do
 
   def thumbnail_pdf(_filename, scope) do
     max_size =
-      Settings.get([Bonfire.Files, :max_sizes, :pdf], 1024,
-        context: scope,
+      Config.get([Bonfire.Files, :max_sizes, :pdf], 1024,
         name: l("PDF preview max size"),
         description: l("Set a maximum width/height for preview images generated for PDFs")
       )

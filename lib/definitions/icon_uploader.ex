@@ -29,10 +29,19 @@ defmodule Bonfire.Files.IconUploader do
 
   @doc "Returns the maximum width and height of an icon."
   def max_size do
-    Config.get([Bonfire.Files, :max_sizes, :icon, :size], 142,
-      name: l("Icon/avatar max size"),
-      description:
-        l("Set a maximum width/height for automatically resizing avatar or icon images")
+    Config.declare_and_get(
+      [
+        category: :image_sizes,
+        name: l("Maximum width and height of avatar or icon images (pixels)"),
+        description:
+          l("Set a maximum width/height for automatically resizing avatar or icon images."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :integer,
+        min: 1
+      ],
+      [Bonfire.Files, :max_sizes, :icon, :size],
+      142
     )
   end
 
@@ -61,7 +70,7 @@ defmodule Bonfire.Files.IconUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size]),
+      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
       5
     )
   end

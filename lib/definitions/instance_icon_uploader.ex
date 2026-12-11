@@ -27,9 +27,19 @@ defmodule Bonfire.Files.InstanceIconUploader do
 
   @doc "Returns the maximum width and height of a raster instance icon."
   def max_size do
-    Config.get([Bonfire.Files, :max_sizes, :instance_icon, :size], 512,
-      name: l("Instance icon max size"),
-      description: l("Set a maximum width/height for automatically resizing the instance icon")
+    Config.declare_and_get(
+      [
+        category: :image_sizes,
+        name: l("Maximum width and height of the instance icon (pixels)"),
+        description:
+          l("Set a maximum width/height for automatically resizing the instance icon."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :integer,
+        min: 1
+      ],
+      [Bonfire.Files, :max_sizes, :instance_icon, :size],
+      512
     )
   end
 
@@ -57,7 +67,7 @@ defmodule Bonfire.Files.InstanceIconUploader do
   @impl true
   def max_file_size do
     Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size]),
+      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
       5
     )
   end

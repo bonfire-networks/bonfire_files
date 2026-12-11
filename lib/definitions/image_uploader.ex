@@ -13,6 +13,18 @@ defmodule Bonfire.Files.ImageUploader do
     description: l("Limits on the files members upload.")
   )
 
+  Settings.declare_settings_category(:upload_limits,
+    name: l("Upload limits"),
+    description: l("How big a file members can upload."),
+    parent: :media
+  )
+
+  Settings.declare_settings_category(:image_sizes,
+    name: l("Image sizes"),
+    description: l("The sizes that uploaded images are resized to."),
+    parent: :media
+  )
+
   @versions [:default]
 
   # def transform(:original, _), do: :noaction
@@ -40,18 +52,36 @@ defmodule Bonfire.Files.ImageUploader do
   end
 
   def max_width do
-    Bonfire.Common.Config.get_ext(
-      :bonfire_files,
+    Config.declare_and_get(
+      [
+        category: :image_sizes,
+        name: l("Maximum width of images in posts (pixels)"),
+        description: l("An image bigger than this is automatically resized to fit."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :integer,
+        min: 1
+      ],
       [__MODULE__, :max_width],
-      580
+      700,
+      default_from_env: "IMAGE_MAX_W"
     )
   end
 
   def max_height do
-    Bonfire.Common.Config.get_ext(
-      :bonfire_files,
+    Config.declare_and_get(
+      [
+        category: :image_sizes,
+        name: l("Maximum height of images in posts (pixels)"),
+        description: l("An image bigger than this is automatically resized to fit."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :integer,
+        min: 1
+      ],
       [__MODULE__, :max_height],
-      700
+      700,
+      default_from_env: "IMAGE_MAX_H"
     )
   end
 
@@ -86,7 +116,7 @@ defmodule Bonfire.Files.ImageUploader do
     Files.normalise_size(
       Config.declare_and_get(
         [
-          category: :media,
+          category: :upload_limits,
           name: l("Maximum file size of uploads like avatars or banners (MB)"),
           description:
             l(
@@ -98,7 +128,8 @@ defmodule Bonfire.Files.ImageUploader do
           min: 1
         ],
         [:bonfire_files, :max_user_images_file_size],
-        nil
+        5,
+        default_from_env: "UPLOAD_LIMIT_IMAGES"
       ),
       5
     )
