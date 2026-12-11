@@ -214,9 +214,8 @@ defmodule Bonfire.Files.SizeSettingsTest do
     end
 
     test "UPLOAD_LIMIT_IMAGE_MEGAPIXELS caps the pixels an image may declare" do
+      # restored by `setup`: putting back a `nil` original would leave the key set to `nil`, which `Config.get/2` returns over the code's default
       keys = [:bonfire_files, :max_image_megapixels]
-      original = Config.get(keys)
-      on_exit(fn -> Config.put(keys, original) end)
       unset(keys)
 
       path = Path.join(System.tmp_dir!(), "huge_#{System.unique_integer([:positive])}.png")
