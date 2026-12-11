@@ -76,7 +76,7 @@ defmodule Bonfire.Files.Media.Migrations do
 
         Ecto.Migration.add(:path, :text, null: true)
         Ecto.Migration.add(:file, :jsonb)
-        Ecto.Migration.add(:size, :integer, null: false)
+        Ecto.Migration.add(:size, :bigint, null: false)
         # see https://stackoverflow.com/a/643772 for size
         Ecto.Migration.add(:media_type, :string, null: false, size: 255)
         Ecto.Migration.add(:metadata, :jsonb)
@@ -203,6 +203,15 @@ defmodule Bonfire.Files.Media.Migrations do
   def change_path_to_nullable() do
     alter table("bonfire_files_media") do
       modify :path, :text, null: true
+    end
+  end
+
+  @doc """
+  Widens the size column of the bonfire_files_media table to bigint, for files over 2 GiB (eg. a long PeerTube video). This rewrites the table.
+  """
+  def change_size_to_bigint() do
+    alter table("bonfire_files_media") do
+      modify :size, :bigint, null: false, from: {:integer, null: false}
     end
   end
 end

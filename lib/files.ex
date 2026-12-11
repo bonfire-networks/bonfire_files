@@ -801,7 +801,7 @@ defmodule Bonfire.Files do
   end
 
   @doc """
-  Makes `object`'s media the ones at `urls`, eg. when the site a post was imported from changed its featured image: when the URLs differ from those of its media now, `make_media` (a function with no arguments) is called for the new media, which replace all of its files. Media are compared by URL, so the same ones are kept rather than made again, and nothing is called or written when they match. Returns `{:ok, object}`.
+  Makes `object`'s media the ones at `urls`, eg. when the site a post was imported from changed its featured image: when the URLs differ from those of its media now, `make_media` (a function with no arguments) is called for the new media, which replace all of its files. Media are compared by URL, so the same ones are kept rather than made again, and nothing is called or written when they match. `make_media` may return `:keep` to leave the object's media as they are, eg. when none of the new media could be made: nothing is written then. Returns `{:ok, object}`.
   """
   def update_object_media(%{} = object, urls, make_media) when is_function(make_media, 0) do
     object = repo().preload(object, [files: :media], force: true)
@@ -811,10 +811,16 @@ defmodule Bonfire.Files do
     if current == urls |> List.wrap() |> Enums.filter_empty([]) |> MapSet.new() do
       {:ok, object}
     else
-      object
-      |> Ecto.Changeset.change()
-      |> Bonfire.Files.Acts.AttachMedia.cast(make_media.() |> List.wrap() |> List.flatten())
-      |> repo().update()
+      case make_media.() do
+        :keep ->
+          {:ok, object}
+
+        media ->
+          object
+          |> Ecto.Changeset.change()
+          |> Bonfire.Files.Acts.AttachMedia.cast(media |> List.wrap() |> List.flatten())
+          |> repo().update()
+      end
     end
   end
 
