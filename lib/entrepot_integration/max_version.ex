@@ -130,7 +130,8 @@ defmodule Bonfire.Files.MaxVersion do
   defp put_max(%Versions{files: files} = versions, {default, max}),
     do: %{versions | files: files |> Map.put(:default, default) |> Map.put(:max, max)}
 
-  defp put_max(%Versions{files: files} = versions, max), do: %{versions | files: Map.put(files, :max, max)}
+  defp put_max(%Versions{files: files} = versions, max),
+    do: %{versions | files: Map.put(files, :max, max)}
 
   # the default file has the size `max` has: it is the same image (a crop that cut nothing off, or a resize), so it is stored once and `max` points at it
   # a fit definition's default also gives way to `max` when `max` has fewer than `max_reuse_pixel_factor` times its pixels, as the same format: the file made as `max` is the default then, and the default's own file is removed
@@ -241,17 +242,27 @@ defmodule Bonfire.Files.MaxVersion do
 
       _ ->
         # an SVG or any file whose size is not read: sanitised or stripped as an upload of any size would be
-        apply_transform(version, file, MediaEdit.image(filename, 10_000, 10_000, scope) || :noaction)
+        apply_transform(
+          version,
+          file,
+          MediaEdit.image(filename, 10_000, 10_000, scope) || :noaction
+        )
     end
   end
 
   defp crop(_version, file, size, size, _scope), do: {:ok, file}
 
   defp crop(version, %{file_name: filename} = file, _size, {width, height}, scope),
-    do: apply_transform(version, file, MediaEdit.banner(filename, width, height, scope) || :noaction)
+    do:
+      apply_transform(
+        version,
+        file,
+        MediaEdit.banner(filename, width, height, scope) || :noaction
+      )
 
   defp resize(version, %{file_name: filename} = file, {width, height}, scope),
-    do: apply_transform(version, file, MediaEdit.image(filename, width, height, scope) || :noaction)
+    do:
+      apply_transform(version, file, MediaEdit.image(filename, width, height, scope) || :noaction)
 
   defp apply_transform(version, file, transform),
     do:

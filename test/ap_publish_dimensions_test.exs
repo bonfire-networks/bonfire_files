@@ -205,11 +205,16 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       Image.new!(1000, 900, color: [10, 120, 200]) |> Image.write!(path)
       on_exit(fn -> File.rm(path) end)
 
-      assert {:ok, media} = Files.upload(TestSizesUploader, creator, %{path: path, filename: "s.png"})
+      assert {:ok, media} =
+               Files.upload(TestSizesUploader, creator, %{path: path, filename: "s.png"})
+
       assert {:ok, media} = Media.one(id: media.id)
 
       assert [first, second, third] = Files.stored_versions_list(media)
-      assert [{800, 720}, {400, 360}, {100, 90}] = Enum.map([first, second, third], &{&1.width, &1.height})
+
+      assert [{800, 720}, {400, 360}, {100, 90}] =
+               Enum.map([first, second, third], &{&1.width, &1.height})
+
       assert length(Enum.uniq_by([first, second, third], & &1.url)) == 3
 
       for {entry, version} <- [{first, nil}, {second, "large"}, {third, "small"}] do
@@ -227,7 +232,9 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       me = fake_user!()
       on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
 
-      bytes = Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+      bytes =
+        Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+
       uri = RemoteTestServers.static_server(:q112, "image/png", bytes) |> URI.to_string()
       upload_as = &Files.upload(&1, me, uri, %{}, skip_fetching_remote: false)
 

@@ -242,8 +242,11 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
         send(test, {:features, peer.local_id})
 
         case Process.get({:content_types, peer.local_id}) do
-          nil -> {:ok, %{content_security_policy_hosts: [], content_types: [], representations: []}}
-          types -> {:ok, %{content_security_policy_hosts: [], content_types: types, representations: []}}
+          nil ->
+            {:ok, %{content_security_policy_hosts: [], content_types: [], representations: []}}
+
+          types ->
+            {:ok, %{content_security_policy_hosts: [], content_types: types, representations: []}}
         end
       end)
 

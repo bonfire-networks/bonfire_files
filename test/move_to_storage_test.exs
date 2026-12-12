@@ -60,7 +60,9 @@ defmodule Bonfire.Files.MoveToStorageTest do
     on_exit(fn -> File.rm(path) end)
 
     {:ok, media} =
-      Files.upload(ImageUploader, me, %{path: path, filename: "m.png"}, %{}, update_existing: :force)
+      Files.upload(ImageUploader, me, %{path: path, filename: "m.png"}, %{},
+        update_existing: :force
+      )
 
     {:ok, media} = Bonfire.Files.AddedVersions.add(media, Bonfire.Files.IconUploader)
 

@@ -86,8 +86,10 @@ defmodule Bonfire.Files.RemoteMediaPresets do
 
   defp baseline_value(_private_scope, _kind), do: :local_cache
 
-  # TODO: ask the configured FASPs whether they declare support for this scope and kind (mode 2); none declares anything yet
-  defp fasp_supports?(_scope, _kind), do: false
+  # the baseline is per kind and has no content type, so this only asks whether some FASP could take the kind; `decision/2` asks which one takes a media
+  # `Calm` works out the baseline under every preset, but only `:default` uses its values: the other presets set theirs, so they do not ask the FASPs
+  defp fasp_supports?(:public, kind),
+    do: current_preset() == :default and Bonfire.Files.Fasp.supports_kind?(kind)
 
   @impl Calm
   def normalize_value(_knob, value) when value in @values, do: value
@@ -143,15 +145,25 @@ defmodule Bonfire.Files.RemoteMediaPresets do
 
   @doc """
   Where the file of a Media row, in a scope (`:direct`, `:non_public` or `:public`), is kept: `:origin`, `:local_cache` or `:fasp_cache`. A row with no kind (a link preview) and an unknown scope are loaded from the origin.
+
+  When the knob gives `:fasp_cache`, the FASP for the row's exact content type is asked (`Bonfire.Files.Fasp.provider_for/1`); if none takes it, the row is kept here (`:local_cache`). This asks the FASPs' (cached) features, so it is not free on a cold cache. It only says whether some FASP takes the type, not which: use `Bonfire.Files.Fasp.provider_for/1` for the FASP itself.
   """
   def decision(scope, media) when scope in @scopes do
     case kind(media) do
       nil -> :origin
-      kind -> effective(knob(scope, kind)) || :origin
+      kind -> knob(scope, kind) |> effective() |> fasp_if_provider(media)
     end
   end
 
   def decision(_scope, _media), do: :origin
+
+  defp fasp_if_provider(nil, _media), do: :origin
+
+  defp fasp_if_provider(:fasp_cache, %{media_type: media_type}) do
+    if Bonfire.Files.Fasp.provider_for(media_type), do: :fasp_cache, else: :local_cache
+  end
+
+  defp fasp_if_provider(value, _media), do: value
 
   @doc """
   The scope of an object's media, from what its card already holds: a Message is `:direct`; otherwise `:public` when its loaded boundary names the public preset, else `:non_public`. With no boundary loaded (nil, or `:skip_boundary_preload`) or none with a preset, `:public`: the media loads from its origin as before.

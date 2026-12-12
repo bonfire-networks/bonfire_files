@@ -196,7 +196,9 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
       end
     end
 
-    test "an image URL used as an icon is one row, one request, and the icon is a square", %{me: me} do
+    test "an image URL used as an icon is one row, one request, and the icon is a square", %{
+      me: me
+    } do
       uri = serve(:a, png_bytes(600, 400))
 
       assert {:ok, image} = upload_as(me, uri, ImageUploader)
@@ -263,7 +265,10 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
         Ecto.Query.from(m in Media,
           where: m.id == ^image.id,
           update: [
-            set: [file: fragment("jsonb_set(?, '{metadata}', (? -> 'metadata') - 'max')", m.file, m.file)]
+            set: [
+              file:
+                fragment("jsonb_set(?, '{metadata}', (? -> 'metadata') - 'max')", m.file, m.file)
+            ]
           ]
         ),
         []
@@ -281,6 +286,7 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
 
       assert {:ok, a} = upload_as(me, uri, ImageUploader)
       assert {:ok, unrelated} = upload_as(me, other, ImageUploader)
+
       # a second row holding a copy of the locator of the first, as another creator's upload of the same bytes leaves
       {:ok, b} =
         Media.insert(
@@ -352,9 +358,10 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
       assert {500, 375} = size_of(banner, "image:default")
     end
 
-    test "an added version is never bigger than max, and a bigger source is still cut to the box", %{
-      me: me
-    } do
+    test "an added version is never bigger than max, and a bigger source is still cut to the box",
+         %{
+           me: me
+         } do
       uri = serve(:n, png_bytes(2400, 1600))
 
       assert {:ok, image} = upload_as(me, uri, ImageUploader)

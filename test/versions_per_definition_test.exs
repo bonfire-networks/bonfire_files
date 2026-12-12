@@ -74,6 +74,7 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
                  stringify(
                    media.file.metadata[version] || media.file.metadata[String.to_atom(version)]
                  )
+
         path = stored_path(media, String.to_atom(version))
         assert String.ends_with?(id, Path.basename(path))
         assert {^w, ^h} = MediaEdit.dimensions(path)
@@ -107,7 +108,13 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
     alias Bonfire.Files.MaxVersion
 
     # the default boxes: post image 700 by 700, emoji 128, icon 142, instance icon 512, banner 1500 by 500
-    @boxes [{:fit, 700, 700}, {:fit, 128, 128}, {:crop, 142, 142}, {:crop, 512, 512}, {:crop, 1500, 500}]
+    @boxes [
+      {:fit, 700, 700},
+      {:fit, 128, 128},
+      {:crop, 142, 142},
+      {:crop, 512, 512},
+      {:crop, 1500, 500}
+    ]
 
     test "the worked sizes" do
       # the banner's scale 1 is the largest: the upload is kept whole
@@ -118,8 +125,11 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
     end
 
     test "the boxes are inputs: a lowered banner box, and a raised post image box" do
-      assert {700, 525} = MaxVersion.size({4000, 3000}, List.replace_at(@boxes, 4, {:crop, 600, 200}))
-      assert {2000, 1500} = MaxVersion.size({4000, 3000}, List.replace_at(@boxes, 0, {:fit, 2000, 2000}))
+      assert {700, 525} =
+               MaxVersion.size({4000, 3000}, List.replace_at(@boxes, 4, {:crop, 600, 200}))
+
+      assert {2000, 1500} =
+               MaxVersion.size({4000, 3000}, List.replace_at(@boxes, 0, {:fit, 2000, 2000}))
     end
 
     test "an upload more extreme than the ratio limit is cut to it, on either axis" do
@@ -154,7 +164,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       size
     end
 
-    defp default_size(media), do: MediaEdit.dimensions(Files.local_path(ImageUploader, media, :default))
+    defp default_size(media),
+      do: MediaEdit.dimensions(Files.local_path(ImageUploader, media, :default))
 
     test "a 4000 by 3000 upload keeps a max of 1500 by 1125, with no location", %{
       creator: creator,
@@ -173,7 +184,10 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       refute Bonfire.Files.LocationMetadata.find(Files.local_path(ImageUploader, media, :max))
     end
 
-    test "the same 4000 by 3000 upload as a post image is 700 by 525", %{creator: creator, dir: dir} do
+    test "the same 4000 by 3000 upload as a post image is 700 by 525", %{
+      creator: creator,
+      dir: dir
+    } do
       assert {:ok, media} = Files.upload(ImageUploader, creator, png_upload(dir, 4000, 3000))
       assert {700, 525} = default_size(media)
       assert {1500, 1125} = max_size(media)
@@ -221,14 +235,20 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {800, 500} = default_size(media)
     end
 
-    test "the same 800 by 2000 upload as an icon and as a post image", %{creator: creator, dir: dir} do
-      assert {:ok, icon} = Files.upload(IconUploader, creator, png_upload(dir, 800, 2000, "a.png"))
+    test "the same 800 by 2000 upload as an icon and as a post image", %{
+      creator: creator,
+      dir: dir
+    } do
+      assert {:ok, icon} =
+               Files.upload(IconUploader, creator, png_upload(dir, 800, 2000, "a.png"))
+
       assert {142, 142} = default_size(icon)
       assert {800, 2000} = max_size(icon)
 
       assert {:ok, image} =
-               Files.upload(ImageUploader, creator, png_upload(dir, 800, 2000, "b.png"),
-                 %{}, update_existing: :force)
+               Files.upload(ImageUploader, creator, png_upload(dir, 800, 2000, "b.png"), %{},
+                 update_existing: :force
+               )
 
       assert {280, 700} = default_size(image)
       assert {800, 2000} = max_size(image)
@@ -243,10 +263,14 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       creator: creator,
       dir: dir
     } do
-      assert {:ok, tall} = Files.upload(BannerUploader, creator, png_upload(dir, 100, 20_000, "t.png"))
+      assert {:ok, tall} =
+               Files.upload(BannerUploader, creator, png_upload(dir, 100, 20_000, "t.png"))
+
       assert {100, 600} = max_size(tall)
 
-      assert {:ok, wide} = Files.upload(BannerUploader, creator, png_upload(dir, 20_000, 100, "w.png"))
+      assert {:ok, wide} =
+               Files.upload(BannerUploader, creator, png_upload(dir, 20_000, 100, "w.png"))
+
       assert {600, 100} = max_size(wide)
     end
 
@@ -254,9 +278,14 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       creator: creator,
       dir: dir
     } do
-      assert {:ok, exact} = Files.upload(BannerUploader, creator, png_upload(dir, 800, 4800, "e.png"))
+      assert {:ok, exact} =
+               Files.upload(BannerUploader, creator, png_upload(dir, 800, 4800, "e.png"))
+
       assert {800, 4800} = max_size(exact)
-      assert {:ok, plain} = Files.upload(BannerUploader, creator, png_upload(dir, 800, 2000, "p.png"))
+
+      assert {:ok, plain} =
+               Files.upload(BannerUploader, creator, png_upload(dir, 800, 2000, "p.png"))
+
       assert {800, 2000} = max_size(plain)
     end
 
@@ -267,7 +296,9 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       |> Image.Draw.rect!(0, 15_000, 100, 100, color: [255, 255, 255])
       |> Image.write!(path)
 
-      assert {:ok, media} = Files.upload(BannerUploader, creator, %{path: path, filename: "bright.png"})
+      assert {:ok, media} =
+               Files.upload(BannerUploader, creator, %{path: path, filename: "bright.png"})
+
       assert {100, 600} = max_size(media)
 
       {:ok, img} = Image.open(Files.local_path(ImageUploader, media, :max))
@@ -280,10 +311,18 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
 
     # a post image row with the icon's file added under `icon:default`, as a definition added to a row leaves it
     setup %{creator: creator, dir: dir} do
-      assert {:ok, image} = Files.upload(ImageUploader, creator, png_upload(dir, 500, 400, "i.png"))
+      assert {:ok, image} =
+               Files.upload(ImageUploader, creator, png_upload(dir, 500, 400, "i.png"))
+
       assert {:ok, icon} = Files.upload(IconUploader, creator, png_upload(dir, 300, 300, "c.png"))
 
-      added = %{"id" => icon.file.id, "width" => 142, "height" => 142, "size" => 1, "mediaType" => "image/png"}
+      added = %{
+        "id" => icon.file.id,
+        "width" => 142,
+        "height" => 142,
+        "size" => 1,
+        "mediaType" => "image/png"
+      }
 
       hand = %{
         image
@@ -333,6 +372,7 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert media.file.metadata["max"]["id"] == media.file.id
       assert media.file.metadata["max"]["width"] == 600
       assert media.file.metadata["max"]["height"] == 800
+
       # the row records the size of what is stored (the post image box would have made it 525 by 700)
       assert {600, 800} == {media.file.metadata[:width], media.file.metadata[:height]}
     end
@@ -350,17 +390,24 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
 
     test "an emoji of 150 by 150 (1.37 times the 128 box) stores one file, one of 190 by 190 (2.2 times) two",
          %{creator: creator, dir: dir} do
-      assert {:ok, small} = Files.upload(EmojiUploader, creator, png_upload(dir, 150, 150, "a.png"))
+      assert {:ok, small} =
+               Files.upload(EmojiUploader, creator, png_upload(dir, 150, 150, "a.png"))
+
       assert [_] = stored_files(creator)
       assert {150, 150} = dims(small, :default)
       assert small.file.metadata["max"]["id"] == small.file.id
 
-      assert {:ok, bigger} = Files.upload(EmojiUploader, creator, png_upload(dir, 190, 190, "b.png"))
+      assert {:ok, bigger} =
+               Files.upload(EmojiUploader, creator, png_upload(dir, 190, 190, "b.png"))
+
       assert {128, 128} = dims(bigger, :default)
       refute bigger.file.metadata["max"]["id"] == bigger.file.id
     end
 
-    test "the factor is a setting: at 1 only the same size is reused", %{creator: creator, dir: dir} do
+    test "the factor is a setting: at 1 only the same size is reused", %{
+      creator: creator,
+      dir: dir
+    } do
       Process.put([:bonfire_files, :max_reuse_pixel_factor], 1)
       assert {:ok, media} = Files.upload(ImageUploader, creator, png_upload(dir, 600, 800))
 
@@ -369,15 +416,20 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {600, 800} = dims(media, :max)
     end
 
-    test "the boundary at the 700 box: 980 by 700 (1.96 times) is one file, 990 by 700 (2 times) two", %{
-      creator: creator,
-      dir: dir
-    } do
-      assert {:ok, under} = Files.upload(ImageUploader, creator, png_upload(dir, 980, 700, "u.png"))
+    test "the boundary at the 700 box: 980 by 700 (1.96 times) is one file, 990 by 700 (2 times) two",
+         %{
+           creator: creator,
+           dir: dir
+         } do
+      assert {:ok, under} =
+               Files.upload(ImageUploader, creator, png_upload(dir, 980, 700, "u.png"))
+
       assert {980, 700} = dims(under, :default)
       assert under.file.metadata["max"]["id"] == under.file.id
 
-      assert {:ok, over} = Files.upload(ImageUploader, creator, png_upload(dir, 990, 700, "o.png"))
+      assert {:ok, over} =
+               Files.upload(ImageUploader, creator, png_upload(dir, 990, 700, "o.png"))
+
       assert {700, h} = dims(over, :default)
       assert h in [494, 495]
       assert {990, 700} = dims(over, :max)

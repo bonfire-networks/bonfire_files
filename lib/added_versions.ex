@@ -42,6 +42,7 @@ defmodule Bonfire.Files.AddedVersions do
          definition
        ) do
     max = metadata["max"]
+
     # scope as the definition's own `prepare/1` reads it: what was stored (not what was uploaded) is what is checked
     scope = %{
       creator_id: media.creator_id,

@@ -330,9 +330,18 @@ defmodule Bonfire.Files.DeleteVersionsTest do
       assert File.exists?(icon_path)
 
       # the icon's file listed under the image row, as a definition added to it leaves it
-      added = %{"id" => icon.file.id, "width" => 142, "height" => 142, "size" => 1, "mediaType" => "image/png"}
+      added = %{
+        "id" => icon.file.id,
+        "width" => 142,
+        "height" => 142,
+        "size" => 1,
+        "mediaType" => "image/png"
+      }
 
-      hand = %{image | file: %{image.file | metadata: Map.put(image.file.metadata, "icon:default", added)}}
+      hand = %{
+        image
+        | file: %{image.file | metadata: Map.put(image.file.metadata, "icon:default", added)}
+      }
 
       Files.delete_files(ImageUploader, hand, current_user: creator)
 

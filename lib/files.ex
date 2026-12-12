@@ -1006,7 +1006,9 @@ defmodule Bonfire.Files do
   @doc false
   # the versions stored besides the default file, as `{key, file id}`, each file once: the ones the definition names (a bare id, or a map), and any other key that holds a version map (`max`, a definition's `<definition>:<version>`). A version that is the default file itself (`max` of a small upload) is not listed
   def stored_versions(%Entrepot.Locator{id: id, metadata: %{} = metadata}, module) do
-    named = for version <- delete_version_keys(module), do: {version, version_file_id(metadata, version)}
+    named =
+      for version <- delete_version_keys(module),
+          do: {version, version_file_id(metadata, version)}
 
     mapped =
       for {key, %{} = value} <- metadata,
@@ -1478,7 +1480,10 @@ defmodule Bonfire.Files do
 
   # the default file, then the versions named in the locator's metadata (found under the atom or the string key, as `entrepot_storage_apply/4` does)
   defp stored_file_ids(media, %Entrepot.Locator{id: id} = locator),
-    do: [id | for({_key, version_id} <- stored_versions(locator, media_module(media)), do: version_id)]
+    do: [
+      id
+      | for({_key, version_id} <- stored_versions(locator, media_module(media)), do: version_id)
+    ]
 
   defp copy_files(ids, locator, dest_storage, opts) do
     copy_opts = Keyword.put(opts[:copy_opts] || [], :skip_existing, true)
@@ -1517,7 +1522,10 @@ defmodule Bonfire.Files do
   end
 
   defp forget_cached_urls(media, %Entrepot.Locator{id: id} = locator) do
-    for version <- [nil, :default | for({key, _id} <- stored_versions(locator, media_module(media)), do: key)],
+    for version <- [
+          nil,
+          :default | for({key, _id} <- stored_versions(locator, media_module(media)), do: key)
+        ],
         do: Bonfire.Common.Cache.remove("e_url:#{id}:#{version}")
   end
 
@@ -1826,7 +1834,10 @@ defmodule Bonfire.Files do
   """
   def stored_versions_list(%Media{file: %Entrepot.Locator{} = locator} = media) do
     own =
-      %{"url" => permanent_url(Bonfire.Files.ImageUploader, media), "mediaType" => media.media_type}
+      %{
+        "url" => permanent_url(Bonfire.Files.ImageUploader, media),
+        "mediaType" => media.media_type
+      }
       |> maybe_put_size(media)
       |> maybe_put_dimensions(media)
       |> then(

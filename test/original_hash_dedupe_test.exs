@@ -238,7 +238,8 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
           where: m.id == ^a.id,
           update: [
             set: [
-              file: fragment("jsonb_set(?, '{metadata}', (? -> 'metadata') - 'max')", m.file, m.file)
+              file:
+                fragment("jsonb_set(?, '{metadata}', (? -> 'metadata') - 'max')", m.file, m.file)
             ]
           ]
         ),

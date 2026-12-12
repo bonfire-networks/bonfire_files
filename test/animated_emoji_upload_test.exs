@@ -92,9 +92,10 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
         [stored] = made_files(creator)
         assert Path.extname(stored) == ".jpg"
+
         # the 800x900 fixture would be 622x700 in the box, but is 1.65 times those pixels, so the stored file is `max`, the upload itself (see `Bonfire.Files.MaxVersion`)
         assert {width, height, 1} = image_info(stored)
-          assert {width, height} == fixture_size(unquote(branch))
+        assert {width, height} == fixture_size(unquote(branch))
         assert gps_leak(stored) == nil
       end
     end

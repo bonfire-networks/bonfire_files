@@ -185,7 +185,13 @@ defmodule Bonfire.Files.Definition do
     |> Enum.reduce_while({:ok, %{}}, fn
       # the same file as the default one: not stored twice, its id is the default's (see `resolve_same_as_default/1`)
       {version, %{same_as: :default, path: path}}, {:ok, stored} ->
-        {:cont, {:ok, Map.put(stored, key(version), Map.put(value(version, nil, %{path: path}), "same_as", "default"))}}
+        {:cont,
+         {:ok,
+          Map.put(
+            stored,
+            key(version),
+            Map.put(value(version, nil, %{path: path}), "same_as", "default")
+          )}}
 
       {version, file}, {:ok, stored} ->
         store_opts =
