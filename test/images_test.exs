@@ -371,6 +371,24 @@ defmodule Bonfire.Files.ImagesTest do
       end
     end
 
+    # a source bigger than the box on one side only: that side is cropped, the other keeps its size
+    for tool <- ["vipsthumbnail", "convert"] do
+      @tool tool
+
+      test "#{tool}: a banner from a source bigger on one side only is cropped on that side only, and an avatar the same" do
+        if only(@tool) do
+          tall = built_png(800, 2000)
+          narrow = built_png(100, 300)
+
+          assert "800x500" ==
+                   run_tool(Bonfire.Files.MediaEdit.banner("a.png", 1500, 500), tall, "png")
+
+          assert "100x142" ==
+                   run_tool(Bonfire.Files.MediaEdit.thumbnail("a.png", 142), narrow, "png")
+        end
+      end
+    end
+
     for tool <- ["ffmpeg", "ffmpegthumbnailer"] do
       @tool tool
 
@@ -422,6 +440,14 @@ defmodule Bonfire.Files.ImagesTest do
 
       path = System.find_executable(tool)
       if path, do: Process.put([:bonfire_files, :choose_executable, tool], path)
+      path
+    end
+
+    # a flat PNG of the size, built here
+    defp built_png(width, height) do
+      path = Path.join(System.tmp_dir!(), "built_#{System.unique_integer([:positive])}.png")
+      Image.new!(width, height, color: [10, 120, 200]) |> Image.write!(path)
+      on_exit(fn -> File.rm(path) end)
       path
     end
 

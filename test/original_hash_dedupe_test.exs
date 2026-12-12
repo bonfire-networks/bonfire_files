@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 defmodule Bonfire.Files.OriginalHashDedupeTest do
   @moduledoc """
-  An upload whose original bytes (and definition) were uploaded before gets its own Media row holding the file already stored: no transforms and no storage write. `Media.get_by_original_hash/2` is the lookup. A Media with no recorded hash is never matched.
+  An upload whose original bytes were uploaded before is not transformed or stored again, whatever its definition. The same creator gets the first row back (with the versions of the definition added if it had none), another creator gets their own row holding the file already stored. `Media.get_by_original_hash/1` is the lookup. A Media with no recorded hash is never matched.
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
@@ -60,32 +60,34 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
     end
   end
 
-  describe "Media.get_by_original_hash/2" do
+  describe "Media.get_by_original_hash/1" do
     test "finds the Media of the same hash and definition, with its file locator" do
       a = upload!(user!(), ImageUploader, image_with_exif_file())
       hash = sha256_of(image_with_exif_file().path)
 
-      assert {:ok, found} = Media.get_by_original_hash(hash, ImageUploader)
+      assert {:ok, found} = Media.get_by_original_hash(hash)
       assert found.id == a.id
       assert %Entrepot.Locator{} = found.file
       assert found.file.id == a.file.id
     end
 
-    test "does not find it for the same hash under another definition" do
-      upload!(user!(), ImageUploader, image_with_exif_file())
+    test "finds it whatever the definition that is going to use it" do
+      a = upload!(user!(), ImageUploader, image_with_exif_file())
       hash = sha256_of(image_with_exif_file().path)
 
-      assert {:error, :not_found} = Media.get_by_original_hash(hash, IconUploader)
+      assert {:ok, found} = Media.get_by_original_hash(hash)
+      assert found.id == a.id
+      assert found.metadata["module"] == to_string(ImageUploader)
     end
 
     test "does not find a soft-deleted Media" do
       a = upload!(user!(), ImageUploader, image_with_exif_file())
       hash = sha256_of(image_with_exif_file().path)
-      assert {:ok, _} = Media.get_by_original_hash(hash, ImageUploader)
+      assert {:ok, _} = Media.get_by_original_hash(hash)
 
       assert {:ok, _} = Media.soft_delete(a)
 
-      assert {:error, :not_found} = Media.get_by_original_hash(hash, ImageUploader)
+      assert {:error, :not_found} = Media.get_by_original_hash(hash)
     end
 
     test "does not find a Media with no file (a remote one)" do
@@ -109,21 +111,18 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
 
       assert media.metadata["original_hash"] == hash or media.metadata[:original_hash] == hash
 
-      assert {:error, :not_found} = Media.get_by_original_hash(hash, ImageUploader)
+      assert {:error, :not_found} = Media.get_by_original_hash(hash)
     end
 
-    test "is sent as an equality on the hash and the definition, on live rows, with no LIMIT" do
+    test "is sent as an equality on the hash, on live rows, with no LIMIT" do
       assert {{:error, :not_found}, queries} =
                repo_queries_while(fn ->
-                 Media.get_by_original_hash(
-                   "sha256:" <> String.duplicate("cd", 32),
-                   ImageUploader
-                 )
+                 Media.get_by_original_hash("sha256:" <> String.duplicate("cd", 32))
                end)
 
       assert [query] = Enum.filter(queries, &(&1 =~ "original_hash"))
       assert query =~ "->>'original_hash' = "
-      assert query =~ "->>'module' = "
+      refute query =~ "->>'module'"
       assert query =~ "deleted_at\" IS NULL"
       refute query =~ "LIMIT"
       refute query =~ "ORDER BY"
@@ -197,15 +196,59 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
       refute a_row.metadata["alt"]
     end
 
-    test "the same bytes under another definition make a new file", %{
+    test "another creator, the same bytes under another definition: own row with the first row's file, the icon on both rows",
+         %{a_user: a_user, b_user: b_user} do
+      a = upload!(a_user, ImageUploader, image_with_exif_file())
+      b = upload!(b_user, IconUploader, image_with_exif_file())
+
+      refute b.id == a.id
+      assert b.file.id == a.file.id
+      assert [] = stored_files(b_user)
+
+      assert {:ok, b_row} = Media.one(id: b.id)
+      assert {:ok, a_row} = Media.one(id: a.id)
+      assert b_row.metadata["module"] == to_string(ImageUploader)
+      assert is_map(a_row.file.metadata["icon:default"])
+      assert b_row.file.metadata["icon:default"] == a_row.file.metadata["icon:default"]
+    end
+
+    test "the same creator, the same bytes under another definition: the first row comes back with the icon added, no second max",
+         %{a_user: a_user} do
+      a = upload!(a_user, ImageUploader, image_with_exif_file())
+      before = stored_files(a_user)
+
+      icon = upload!(a_user, IconUploader, image_with_exif_file())
+
+      assert icon.id == a.id
+      assert {:ok, row} = Media.one(id: a.id)
+      assert is_map(row.file.metadata["icon:default"])
+      assert [_] = stored_files(a_user) -- before
+      assert Enum.count(stored_files(a_user), &(&1 =~ ".max.")) <= 1
+      assert prepare_calls() == 1
+    end
+
+    test "control: a first row with no max, another definition: a miss, a new file is stored", %{
       a_user: a_user,
       b_user: b_user
     } do
       a = upload!(a_user, ImageUploader, image_with_exif_file())
+
+      Bonfire.Common.Config.repo().update_all(
+        from(m in Media,
+          where: m.id == ^a.id,
+          update: [
+            set: [
+              file: fragment("jsonb_set(?, '{metadata}', (? -> 'metadata') - 'max')", m.file, m.file)
+            ]
+          ]
+        ),
+        []
+      )
+
       b = upload!(b_user, IconUploader, image_with_exif_file())
 
       refute b.file.id == a.file.id
-      assert [_] = stored_files(b_user)
+      assert [_ | _] = stored_files(b_user)
     end
 
     test "control: different bytes with the same name make a new file", %{
@@ -254,7 +297,7 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
         set: [metadata: %{"module" => to_string(ImageUploader)}]
       )
 
-      assert {:error, :not_found} = Media.get_by_original_hash(hash, ImageUploader)
+      assert {:error, :not_found} = Media.get_by_original_hash(hash)
 
       b = upload!(b_user, ImageUploader, image_with_exif_file())
       refute b.file.id == a.file.id

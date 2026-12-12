@@ -37,7 +37,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
           creator = fake_user!()
           upload!(creator, EmojiUploader, unquote(fixture))
 
-          [stored] = stored_files(creator)
+          [stored] = made_files(creator)
           assert Path.extname(stored) == unquote(ext)
           assert {_w, _h, frames} = image_info(stored)
           assert frames == 2, "expected the 2 frames of the input, got #{frames}"
@@ -53,7 +53,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
           creator = fake_user!()
           upload!(creator, EmojiUploader, unquote(fixture))
 
-          [stored] = stored_files(creator)
+          [stored] = made_files(creator)
           assert {w, h, _frames} = image_info(stored)
           assert w <= @emoji_size and h <= @emoji_size, "emoji stored at #{w}x#{h}"
           assert w == @emoji_size or h == @emoji_size, "emoji shrunk too far: #{w}x#{h}"
@@ -76,9 +76,10 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
                      %{client_name: unquote(client_name)}
                    )
 
-          [stored] = stored_files(creator)
+          [stored] = made_files(creator)
           assert Path.extname(stored) == ".jpg"
-          assert {622, 700, 1} = image_info(stored)
+          assert {width, height, 1} = image_info(stored)
+          assert {width, height} == fixture_size(unquote(branch))
           assert gps_leak(stored) == nil
         end
       end
@@ -89,10 +90,11 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
         creator = fake_user!()
         upload!(creator, ImageUploader, "gps.jpg")
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert Path.extname(stored) == ".jpg"
-        # the 800x900 fixture, fitted into the 580x700 box
-        assert {622, 700, 1} = image_info(stored)
+        # the 800x900 fixture would be 622x700 in the box, but is 1.65 times those pixels, so the stored file is `max`, the upload itself (see `Bonfire.Files.MaxVersion`)
+        assert {width, height, 1} = image_info(stored)
+          assert {width, height} == fixture_size(unquote(branch))
         assert gps_leak(stored) == nil
       end
     end
@@ -110,7 +112,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
         {_, 0} = System.cmd("webpmux", ["-strip", "exif", "-o", "#{tmp}/a.webp", input])
         {_, 0} = System.cmd("webpmux", ["-strip", "xmp", "-o", "#{tmp}/b.webp", "#{tmp}/a.webp"])
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert File.read!(stored) == File.read!("#{tmp}/b.webp")
         assert {100, 100, 2} = image_info(stored)
         assert gps_leak(stored) == nil
@@ -154,7 +156,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
               stripped
             ])
 
-          [stored] = stored_files(creator)
+          [stored] = made_files(creator)
           # not re-encoded: what `gifsicle` gives
           assert File.read!(stored) == File.read!(stripped)
           assert {100, 100, 2} = image_info(stored)
@@ -232,7 +234,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
         assert {:ok, _} =
                  Files.upload(EmojiUploader, creator, %{path: path, filename: "still_256.png"})
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         info = apng_info(stored)
         assert info.frames == 1
         assert info.width <= 128 and info.height <= 128
@@ -246,7 +248,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     creator = fake_user!()
     upload = upload_apng!(creator, "anim_64.png")
 
-    [stored] = stored_files(creator)
+    [stored] = made_files(creator)
     info = apng_info(stored)
     detail = "detected #{inspect(upload.media_type)}, stored #{inspect(info)}"
 
@@ -260,7 +262,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     creator = fake_user!()
     upload_apng!(creator, "anim_64.png")
 
-    [stored] = stored_files(creator)
+    [stored] = made_files(creator)
     assert apng_info(stored) == %{width: 64, height: 64, frames: 5, plays: 0}
     assert File.read!(stored) == File.read!(Path.join(@apng_fixtures, "anim_64.png"))
   end
@@ -298,7 +300,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
       assert {:ok, _} =
                Files.upload(ImageUploader, creator, %{path: path, filename: "anim_256.png"})
 
-      [stored] = stored_files(creator)
+      [stored] = made_files(creator)
       assert File.read!(stored) == File.read!(path)
       assert apng_info(stored).frames == 5
     end
@@ -314,7 +316,7 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
         assert {:ok, _} =
                  Files.upload(ImageUploader, creator, %{path: path, filename: "still_256.png"})
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         info = apng_info(stored)
         assert info.frames == 1
         assert info.width == 100 and info.height == 100
@@ -368,6 +370,10 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
   defp png_chunks(_, acc), do: acc
 
+  # the 800x900 fixture is 622x700 in the box; the stored file is the whole upload where the image sizes can be read (the `Image` library), which makes `max` close enough to the default to be it. Without it the sizes are unknown and the default is the resized file
+  defp fixture_size("Image library"), do: {800, 900}
+  defp fixture_size(_branch), do: {622, 700}
+
   defp use_tools(tools),
     do:
       for({name, val} <- tools, do: Process.put([:bonfire_files, :choose_executable, name], val))
@@ -382,6 +388,9 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     Path.wildcard("data/uploads/#{creator.id}/**/*")
     |> Enum.filter(&File.regular?/1)
   end
+
+  # the file the definition made, not the `max` file of the row (the largest size, which a later definition is made from)
+  defp made_files(creator), do: creator |> stored_files() |> Enum.reject(&(&1 =~ ".max."))
 
   # `{width, height, frames}`, reading every page
   defp image_info(path) do

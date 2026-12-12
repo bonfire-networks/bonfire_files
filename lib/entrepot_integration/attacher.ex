@@ -84,6 +84,10 @@ defmodule Bonfire.Files.CapsuleIntegration.Attacher do
       creator_id: Ecto.Changeset.get_change(changeset, :creator_id) |> debug(),
       content_type: content_type
     )
+    |> case do
+      {:ok, locator} -> {:ok, Bonfire.Files.Definition.resolve_same_as_default(locator)}
+      other -> other
+    end
   end
 
   # def store(_, upload, _, _) when is_binary(upload), do: store(nil, URI.parse(upload), nil)

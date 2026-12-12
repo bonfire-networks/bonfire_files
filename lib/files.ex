@@ -61,14 +61,14 @@ defmodule Bonfire.Files do
 
   def upload(module, context, "http" <> _ = url, attrs, opts) do
     # Check if this URL already exists as media to avoid duplicates
-    # only a row stored by the same definition is reused (or one with nothing stored): see `Media.reusable?/2`
+    # a row is reused when the definition made it, nothing is stored on it, or the definition's versions can be added to it: see `Media.reusable?/2`
     case Bonfire.Files.Media.get_by_url(url, module) do
       {:ok, existing_media} ->
         # URL already exists, return existing media unless force update is requested
         if opts[:update_existing] == :force do
           upload_or_add_url(module, context, url, attrs, opts)
         else
-          {:ok, existing_media}
+          Bonfire.Files.AddedVersions.add(existing_media, module)
         end
 
       {:error, :not_found} ->
@@ -231,7 +231,9 @@ defmodule Bonfire.Files do
              %{
                creator_id: context_id(context),
                file_info: file_info,
-               client_name: e(attrs, :client_name, nil)
+               client_name: e(attrs, :client_name, nil),
+               # a row to fill keeps its own id (see `cache_remote/2`), so it is never replaced by an earlier row
+               fill_id: e(attrs, :fill, :id, nil)
              },
              opts
            ),
@@ -261,14 +263,14 @@ defmodule Bonfire.Files do
     end
   end
 
-  # a file of the same original bytes and definition is already stored: once the upload passes the definition's validation, the new Media holds that stored file, and the transformations and the storage write are skipped. `update_existing: :force` stores again
+  # a file of the same original bytes is already stored, by the definition or by another one whose versions can be added (see `Media.reusable?/2`): once the upload passes the definition's validation, the transformations and the storage write are skipped. The same creator gets that row back, another creator a new Media holding the stored file. `update_existing: :force` stores again
   defp prepare_or_reuse(module, upload_source, scope, opts) do
     with true <- opts[:update_existing] != :force,
          hash when is_binary(hash) <- e(scope, :file_info, :original_hash, nil),
-         {:ok, %Media{file: %Entrepot.Locator{}} = found} <-
-           Media.get_by_original_hash(hash, module) do
+         {:ok, %Media{file: %Entrepot.Locator{}} = found} <- Media.get_by_original_hash(hash),
+         true <- Media.reusable?(found, module) do
       case module.validate({upload_source, scope}) do
-        valid when valid in [true, :ok] -> {:ok, {:reused, found}}
+        valid when valid in [true, :ok] -> reuse(found, module, scope)
         {:error, message} -> error(message)
         _ -> error(:invalid_file)
       end
@@ -281,19 +283,54 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp refuse_location_metadata_unless_reused({:reused, _media}, _source_path), do: :ok
+  # the definition's versions are added to the stored file first (every row that holds it lists them), so a new row copies the locator with them
+  defp reuse(%Media{} = found, module, scope) do
+    with {:ok, found} <- Bonfire.Files.AddedVersions.add(found, module) do
+      if found.creator_id == e(scope, :creator_id, nil) and is_nil(e(scope, :fill_id, nil)),
+        do: {:ok, {:existing, found}},
+        else: {:ok, {:reused, found}}
+    end
+  end
+
+  defp refuse_location_metadata_unless_reused({kind, _media}, _source_path)
+       when kind in [:reused, :existing],
+       do: :ok
 
   defp refuse_location_metadata_unless_reused(new_paths, source_path),
     do: refuse_location_metadata(new_paths, source_path)
 
   # the Media holds the stored file of the earlier upload. The hash stays on that one's row, so a hash has one row and its lookup needs no `limit`
+  # the same creator uploaded these bytes before: the row is theirs already. A URL this upload came from is recorded on it, so fetching that URL again finds the row without downloading
+  defp insert_upload(
+         context,
+         _file,
+         _file_info,
+         attrs,
+         _id,
+         _module,
+         {:existing, %Media{} = found}
+       ) do
+    creator =
+      case context do
+        {creator, _object} -> creator
+        creator -> creator
+      end
+
+    {:ok,
+     attrs
+     |> e(:metadata, :urls, [])
+     |> List.wrap()
+     |> Enum.reduce(found, &Media.append_source_url(creator, &2, &1))}
+  end
+
   defp insert_upload(context, file, file_info, attrs, id, module, {:reused, %Media{} = found}) do
     insert(
       context,
       %{file | path: found.path},
       file_info
       |> Map.delete(:original_hash)
-      |> Map.put(:module, module)
+      # the definition that made the stored file, whatever the one this upload is for
+      |> Map.put(:module, media_module(found) || module)
       # what was stored, which the transformations changed from what was uploaded
       |> Map.merge(%{size: found.size, media_type: found.media_type}),
       attrs
@@ -305,11 +342,11 @@ defmodule Bonfire.Files do
   defp insert_upload(context, file, file_info, attrs, id, module, new_paths) do
     insert(
       context,
-      %{file | path: Map.get(new_paths, :default)},
+      %{file | path: new_paths.files[:default][:path]},
       # file,
       file_info
       |> Map.put(:module, module)
-      |> converted_file_info(Map.get(new_paths, :default)),
+      |> converted_file_info(new_paths.files[:default]),
       # |> Enums.maybe_put(:preview, if File.exists?()),
       attrs
       |> Map.put(:id, id)
@@ -359,8 +396,7 @@ defmodule Bonfire.Files do
   # refuses the upload when any version still has the location it was made at, and removes the versions made for it (not the file uploaded)
   defp refuse_location_metadata(%{} = versions, source_path) do
     paths =
-      versions
-      |> Map.from_struct()
+      versions.files
       |> Map.values()
       |> Enum.flat_map(fn
         %{path: path} when is_binary(path) -> [path]
@@ -686,13 +722,13 @@ defmodule Bonfire.Files do
 
   def remote_url(module \\ nil, media, version \\ :default, opts \\ [])
 
-  def remote_url(_module, %{file: %Entrepot.Locator{id: _} = locator}, version, opts) do
-    maybe_cached_entrepot_url(locator, version, opts)
+  def remote_url(module, %{file: %Entrepot.Locator{id: _} = locator}, version, opts) do
+    maybe_cached_entrepot_url(locator, version_key(module, locator, version), opts)
   end
 
-  def remote_url(_module, %Entrepot.Locator{id: id} = locator, version, opts)
+  def remote_url(module, %Entrepot.Locator{id: id} = locator, version, opts)
       when is_binary(id) do
-    maybe_cached_entrepot_url(locator, version, opts)
+    maybe_cached_entrepot_url(locator, version_key(module, locator, version), opts)
   end
 
   def remote_url(module, %Media{} = media, version, opts)
@@ -742,6 +778,20 @@ defmodule Bonfire.Files do
     remote_url_fallback(media)
   end
 
+  @doc "The key of the version of `module` in the locator: `<definition>:<version>` (eg. `\"icon:default\"`) when the row has had that definition's versions added, else the version as it was asked for (`nil` when none), so a row made by one definition answers as it always did."
+  def version_key(module, %Entrepot.Locator{metadata: %{} = metadata}, version)
+      when is_atom(module) and not is_nil(module) do
+    with name when is_binary(name) <- Bonfire.Files.Definition.short_name(module),
+         key = "#{name}:#{version || :default}",
+         true <- is_map(metadata[key]) do
+      key
+    else
+      _ -> version
+    end
+  end
+
+  def version_key(_module, _locator, version), do: version
+
   def remote_url_fallback(%{path: "http" <> _ = url}) do
     url
   end
@@ -757,12 +807,12 @@ defmodule Bonfire.Files do
 
   def local_path(module \\ nil, media, version \\ :default)
 
-  def local_path(_module, %{file: %Entrepot.Locator{id: id} = locator}, version)
+  def local_path(module, %{file: %Entrepot.Locator{id: id} = locator}, version)
       when is_binary(id),
-      do: entrepot_storage_apply(:path, locator, version, [])
+      do: entrepot_storage_apply(:path, locator, version_key(module, locator, version), [])
 
-  def local_path(_module, %Entrepot.Locator{id: id} = locator, version) when is_binary(id),
-    do: entrepot_storage_apply(:path, locator, version, [])
+  def local_path(module, %Entrepot.Locator{id: id} = locator, version) when is_binary(id),
+    do: entrepot_storage_apply(:path, locator, version_key(module, locator, version), [])
 
   # TODO: remove with the compat paths, once the Waffle-era files are migrated
   def local_path(module, %Media{} = media, version) when is_atom(module) and not is_nil(module),
@@ -891,11 +941,11 @@ defmodule Bonfire.Files do
       opts = Bonfire.Common.Opts.to_options(opts)
       result = entrepot_storage_apply(:delete, locator, opts)
 
-      # other metadata (eg. width, blurhash) is not a file, so only the definition's own versions are deleted
+      # other metadata (eg. width, blurhash) is not a file, so only the versions are deleted
       # without a module, the media's own metadata names it
       module = module || media_module(media)
 
-      for version <- delete_version_keys(module),
+      for {version, _id} <- stored_versions(locator, module),
           # a version that was never stored is not an error
           do: entrepot_storage_apply(:delete, locator, version, opts)
 
@@ -903,9 +953,16 @@ defmodule Bonfire.Files do
     end
   end
 
-  # a bare locator has no module, so only its own file goes
-  defp do_delete_files(_module, %Entrepot.Locator{id: id} = locator, opts) when is_binary(id),
-    do: entrepot_storage_apply(:delete, locator, Bonfire.Common.Opts.to_options(opts))
+  # a bare locator has no module, so its own file goes, and the versions it lists as maps (`max`, a definition's versions), but not the ones only a definition names
+  defp do_delete_files(_module, %Entrepot.Locator{id: id} = locator, opts) when is_binary(id) do
+    opts = Bonfire.Common.Opts.to_options(opts)
+    result = entrepot_storage_apply(:delete, locator, opts)
+
+    for {version, _id} <- stored_versions(locator, nil),
+        do: entrepot_storage_apply(:delete, locator, version, opts)
+
+    result
+  end
 
   # TODO: remove with the compat paths, once the Waffle-era files are migrated
   defp do_delete_files(module, %Media{} = media, opts)
@@ -945,6 +1002,31 @@ defmodule Bonfire.Files do
   end
 
   defp delete_version_keys(_), do: []
+
+  @doc false
+  # the versions stored besides the default file, as `{key, file id}`, each file once: the ones the definition names (a bare id, or a map), and any other key that holds a version map (`max`, a definition's `<definition>:<version>`). A version that is the default file itself (`max` of a small upload) is not listed
+  def stored_versions(%Entrepot.Locator{id: id, metadata: %{} = metadata}, module) do
+    named = for version <- delete_version_keys(module), do: {version, version_file_id(metadata, version)}
+
+    mapped =
+      for {key, %{} = value} <- metadata,
+          not Enum.any?(named, fn {version, _} -> to_string(version) == to_string(key) end),
+          do: {key, version_file_id(value)}
+
+    (named ++ mapped)
+    |> Enum.filter(fn {_key, version_id} -> is_binary(version_id) and version_id != id end)
+    |> Enum.uniq_by(fn {_key, version_id} -> version_id end)
+  end
+
+  def stored_versions(_locator, _module), do: []
+
+  defp version_file_id(metadata, version),
+    do: version_file_id(metadata[version] || metadata[to_string(version)])
+
+  defp version_file_id(version_id) when is_binary(version_id), do: version_id
+  defp version_file_id(%{"id" => version_id}), do: version_id
+  defp version_file_id(%{id: version_id}), do: version_id
+  defp version_file_id(_), do: nil
 
   # a Media straight after insert holds `:module`, one loaded from the DB holds "module"
   @doc false
@@ -1147,6 +1229,13 @@ defmodule Bonfire.Files do
            metadata
            |> Map.get(to_string(version)) do
       version_id when is_binary(version_id) ->
+        maybe_apply_or_redirect_entrepot(storage, fun, version_id, opts)
+
+      # a version stored with its details (see `Bonfire.Files.Definition.store_extra_versions/4`)
+      %{"id" => version_id} when is_binary(version_id) ->
+        maybe_apply_or_redirect_entrepot(storage, fun, version_id, opts)
+
+      %{id: version_id} when is_binary(version_id) ->
         maybe_apply_or_redirect_entrepot(storage, fun, version_id, opts)
 
       e ->
@@ -1388,15 +1477,8 @@ defmodule Bonfire.Files do
   end
 
   # the default file, then the versions named in the locator's metadata (found under the atom or the string key, as `entrepot_storage_apply/4` does)
-  defp stored_file_ids(media, %Entrepot.Locator{id: id, metadata: metadata}) do
-    version_ids =
-      for version <- delete_version_keys(media_module(media)),
-          version_id = metadata[version] || metadata[to_string(version)],
-          is_binary(version_id),
-          do: version_id
-
-    [id | version_ids]
-  end
+  defp stored_file_ids(media, %Entrepot.Locator{id: id} = locator),
+    do: [id | for({_key, version_id} <- stored_versions(locator, media_module(media)), do: version_id)]
 
   defp copy_files(ids, locator, dest_storage, opts) do
     copy_opts = Keyword.put(opts[:copy_opts] || [], :skip_existing, true)
@@ -1434,8 +1516,8 @@ defmodule Bonfire.Files do
     end
   end
 
-  defp forget_cached_urls(media, %Entrepot.Locator{id: id}) do
-    for version <- [nil, :default | delete_version_keys(media_module(media))],
+  defp forget_cached_urls(media, %Entrepot.Locator{id: id} = locator) do
+    for version <- [nil, :default | for({key, _id} <- stored_versions(locator, media_module(media)), do: key)],
         do: Bonfire.Common.Cache.remove("e_url:#{id}:#{version}")
   end
 
@@ -1735,6 +1817,55 @@ defmodule Bonfire.Files do
   def ap_publish_activity(other) do
     debug(other, "Skip unrecognised media")
     nil
+  end
+
+  @doc """
+  The stored sizes of an image, for a list of `url`s of an attachment (sending several sizes): `%{url, media_type, width, height, size}` of the row's own file, then of each version file listed in its locator (`max`, any extra size), largest first. A version that is the row's own file (a `max` of a small upload) is listed once, and the versions another definition added (`<definition>:<version>`) are listed when that definition is a fit one (a post image or emoji: the whole picture resized) and not when it is a crop one (an icon or banner cut). An entry with the same URL as another is listed once. Limits: a crop version is never listed, even where its size would suit a receiver; the row's own entry has the URL of the post image's file once the row has one, so the list then leaves out the row's own default file when it is not the post image (a banner used as a post image); and an entry has no size where the row records none (media from before it did).
+
+  The row's own entry is what `ap_publish_activity/1` sends today; the others are read from the locator, so nothing is queried.
+  """
+  def stored_versions_list(%Media{file: %Entrepot.Locator{} = locator} = media) do
+    own =
+      %{"url" => permanent_url(Bonfire.Files.ImageUploader, media), "mediaType" => media.media_type}
+      |> maybe_put_size(media)
+      |> maybe_put_dimensions(media)
+      |> then(
+        &%{
+          url: &1["url"],
+          media_type: &1["mediaType"],
+          width: &1["width"],
+          height: &1["height"],
+          size: &1["size"]
+        }
+      )
+
+    others =
+      for {key, _id} <- stored_versions(locator, media_module(media)),
+          is_map(version = locator.metadata[key] || locator.metadata[to_string(key)]),
+          sized_version?(key) do
+        %{
+          url: permanent_url(nil, media, key),
+          media_type: version["mediaType"],
+          width: version["width"],
+          height: version["height"],
+          size: version["size"]
+        }
+      end
+
+    # `own` is the post image's file once the row has one (see `ap_publish_activity/1`), and the version's own entry has that file's size, so it wins on the same URL
+    (others ++ [own])
+    |> Enum.uniq_by(& &1.url)
+    |> Enum.sort_by(&(-((&1.width || 0) * (&1.height || 0))))
+  end
+
+  def stored_versions_list(_media), do: []
+
+  # a version of this row's own definition (no `:` in its key), or one another definition added (`<short_name>:<version>`) when that one is a fit definition
+  defp sized_version?(key) do
+    case String.split(to_string(key), ":", parts: 2) do
+      [_version] -> true
+      [short_name, _version] -> Bonfire.Files.MaxVersion.fit_short_name?(short_name)
+    end
   end
 
   # the size in bytes of the file we serve, so a receiver can refuse an oversized one before fetching it. Left out where it is 0 or nil (unknown, as remote media store it), and for media from before the size recorded was that of the stored file (see `converted_file_info/2`)

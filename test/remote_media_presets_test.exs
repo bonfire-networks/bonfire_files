@@ -20,9 +20,13 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
     Config.put([RemoteMediaPresets, :preset], :default)
     Config.put([RemoteMediaPresets, :values], %{})
 
+    # the database rolls back between tests, the cache of the FASPs does not
+    Bonfire.Common.Cache.remove_group(:lists)
+
     on_exit(fn ->
       Config.put([RemoteMediaPresets, :preset], :default)
       Config.put([RemoteMediaPresets, :values], %{})
+      Bonfire.Common.Cache.remove_group(:lists)
     end)
 
     :ok
@@ -214,6 +218,7 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :local_cache
 
       Config.put([RemoteMediaPresets, :values], %{public_video: :fasp_cache})
+      Repatch.patch(Bonfire.Files.Fasp, :provider_for, [mode: :local], fn _ -> %{} end)
       assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :fasp_cache
     end
 
@@ -222,6 +227,89 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       assert RemoteMediaPresets.decision(:direct, row("link")) == :origin
       assert RemoteMediaPresets.decision(:elsewhere, row("image/png")) == :origin
       assert RemoteMediaPresets.decision(nil, row("image/png")) == :origin
+    end
+  end
+
+  describe "a FASP that stores media (decision/2 and the public baseline)" do
+    @rms %{"id" => "rms", "version" => "0.1"}
+
+    setup do
+      # the database rolls back between tests, the cache does not
+      Bonfire.Common.Cache.remove_group(:lists)
+      test = self()
+
+      Repatch.patch(Fasp.Media.Client, :features, [mode: :local], fn peer ->
+        send(test, {:features, peer.local_id})
+
+        case Process.get({:content_types, peer.local_id}) do
+          nil -> {:ok, %{content_security_policy_hosts: [], content_types: [], representations: []}}
+          types -> {:ok, %{content_security_policy_hosts: [], content_types: types, representations: []}}
+        end
+      end)
+
+      :ok
+    end
+
+    defp fasp!(content_types) do
+      {:ok, peer} =
+        Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
+          role: :client,
+          base_url: "https://fasp.example.com/fasp",
+          local_id: Fasp.Keys.generate_id(),
+          remote_id: "our-id-at-the-fasp",
+          private_key: Fasp.Keys.generate(),
+          remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
+          capabilities: [@rms],
+          state: :registered
+        })
+
+      Process.put({:content_types, peer.local_id}, content_types)
+      peer
+    end
+
+    test "a provider listing image/png: a public PNG is stored by it, a WebP (same kind, not listed) is kept here, an MP4 as without a provider" do
+      fasp!(["image/png"])
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :fasp_cache
+      assert RemoteMediaPresets.decision(:public, row("image/webp")) == :local_cache
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :origin
+    end
+
+    test "a provider listing no types is picked for any public kind" do
+      fasp!(nil)
+
+      for type <- ["image/png", "video/mp4", "audio/ogg", "application/pdf"] do
+        assert RemoteMediaPresets.decision(:public, row(type)) == :fasp_cache
+      end
+    end
+
+    test "no provider: public media is loaded from its origin, as before" do
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :origin
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :origin
+      refute_received {:features, _}
+    end
+
+    test "private media is kept here whatever the provider says" do
+      fasp!(["image/png"])
+
+      assert RemoteMediaPresets.decision(:direct, row("image/png")) == :local_cache
+      assert RemoteMediaPresets.decision(:non_public, row("video/mp4")) == :local_cache
+    end
+
+    test "the private preset never asks the provider" do
+      fasp!(["image/png"])
+      Config.put([RemoteMediaPresets, :preset], :private)
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :origin
+      assert RemoteMediaPresets.decision(:direct, row("image/png")) == :local_cache
+      refute_received {:features, _}
+    end
+
+    test "a stored :fasp_cache for a kind with no provider that takes the type is kept here" do
+      fasp!(["image/png"])
+      Config.put([RemoteMediaPresets, :values], %{public_video: :fasp_cache})
+
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :local_cache
     end
   end
 

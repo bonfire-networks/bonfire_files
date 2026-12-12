@@ -45,7 +45,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
         upload = upload!(creator, ImageUploader, unquote(fixture))
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert Path.extname(stored) == ".webp"
         assert exif(stored, "MIMEType") == "image/webp"
         assert upload.media_type == "image/webp"
@@ -69,7 +69,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
         upload = upload!(creator, unquote(uploader), unquote(fixture))
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert Path.extname(stored) == ".webp"
         assert exif(stored, "MIMEType") == "image/webp"
         assert upload.media_type == "image/webp"
@@ -85,7 +85,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
         upload = upload!(creator, EmojiUploader, "gps.heic")
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert Path.extname(stored) == ".webp"
         assert upload.media_type == "image/webp"
         {w, h} = dimensions(stored)
@@ -103,7 +103,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
       upload = upload!(creator, EmojiUploader, "anim.avif")
 
-      [stored] = stored_files(creator)
+      [stored] = made_files(creator)
       assert Path.extname(stored) == ".webp"
       assert upload.media_type == "image/webp"
       assert exif(stored, "WebP_Flags") == "Animation"
@@ -119,7 +119,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
       assert jpeg.media_type == "image/jpeg"
       assert png.media_type == "image/png"
-      exts = creator |> stored_files() |> Enum.map(&Path.extname/1) |> Enum.sort()
+      exts = creator |> made_files() |> Enum.map(&Path.extname/1) |> Enum.sort()
       assert exts == [".jpg", ".png"]
     end
 
@@ -128,7 +128,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
       creator = fake_user!()
       upload = upload!(creator, EmojiUploader, "gps_anim.webp", @gps_fixtures)
       assert upload.media_type == "image/webp"
-      assert [stored] = stored_files(creator)
+      assert [stored] = made_files(creator)
       assert Path.extname(stored) == ".webp"
       assert gps_leak(stored) == nil
     end
@@ -178,7 +178,7 @@ defmodule Bonfire.Files.HeifToWebpTest do
 
         upload = upload!(creator, unquote(uploader), "anim.avif")
 
-        [stored] = stored_files(creator)
+        [stored] = made_files(creator)
         assert Path.extname(stored) == ".webp"
         assert upload.media_type == "image/webp"
       end
@@ -227,6 +227,9 @@ defmodule Bonfire.Files.HeifToWebpTest do
     Path.wildcard("data/uploads/#{creator.id}/**/*")
     |> Enum.filter(&File.regular?/1)
   end
+
+  # the file the definition made, not the `max` file of the row (the largest size, which a later definition is made from)
+  defp made_files(creator), do: creator |> stored_files() |> Enum.reject(&(&1 =~ ".max."))
 
   defp exif(path, tag) do
     {out, 0} = System.cmd("exiftool", ["-s3", "-#{tag}", path])

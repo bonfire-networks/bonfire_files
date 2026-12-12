@@ -189,6 +189,23 @@ defmodule Bonfire.Files.DeleteVersionsTest do
       assert [] = stored_files(a_user)
     end
 
+    test "a definition added through one row is on both rows: deleting one keeps every file, deleting the last leaves none" do
+      {a_user, a, b_user, b} = shared_pair()
+      assert {:ok, _} = Bonfire.Files.AddedVersions.add(a, Bonfire.Files.IconUploader)
+      assert [_, _] = stored_files(a_user)
+      assert [] = stored_files(b_user)
+
+      assert {:ok, a} = Media.one(id: a.id)
+      assert {:ok, b} = Media.one(id: b.id)
+      assert is_map(b.file.metadata["icon:default"])
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, a, skip_boundary_check: true)
+      assert [_, _] = stored_files(a_user)
+
+      assert {:ok, _} = Media.hard_delete(ImageUploader, b, skip_boundary_check: true)
+      assert [] = stored_files(a_user)
+    end
+
     test "deleting the one that was uploaded second leaves the file, too" do
       {a_user, a, _b_user, b} = shared_pair()
 
@@ -267,5 +284,69 @@ defmodule Bonfire.Files.DeleteVersionsTest do
     Files.delete_files(ImageUploader, media, current_user: creator)
 
     assert [] = stored_files(creator)
+  end
+
+  describe "the versions a definition does not list (`max`, the added definitions)" do
+    alias Bonfire.Files.IconUploader
+
+    defp built_png(width, height, name) do
+      path = Path.join(System.tmp_dir!(), "#{System.unique_integer([:positive])}_#{name}")
+      Image.new!(width, height, color: [10, 120, 200]) |> Image.write!(path)
+      on_exit(fn -> File.rm(path) end)
+      %{path: path, filename: name}
+    end
+
+    setup do
+      creator = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
+      {:ok, creator: creator}
+    end
+
+    test "delete_files removes the default file and the `max` file of a row", %{creator: creator} do
+      assert {:ok, media} = Files.upload(ImageUploader, creator, built_png(4000, 3000, "big.png"))
+      assert [_, _] = stored_files(creator)
+
+      Files.delete_files(ImageUploader, media, current_user: creator)
+
+      assert [] = stored_files(creator)
+    end
+
+    test "a `max` that is the default file (a small upload) is stored once and deleted once", %{
+      creator: creator
+    } do
+      assert {:ok, media} = Files.upload(ImageUploader, creator, built_png(300, 200, "small.png"))
+      assert [_] = stored_files(creator)
+      assert media.file.metadata["max"]["id"] == media.file.id
+
+      Files.delete_files(ImageUploader, media, current_user: creator)
+
+      assert [] = stored_files(creator)
+    end
+
+    test "a version of another definition on the row is deleted with it", %{creator: creator} do
+      assert {:ok, image} = Files.upload(ImageUploader, creator, built_png(500, 400, "a.png"))
+      assert {:ok, icon} = Files.upload(IconUploader, creator, built_png(300, 300, "b.png"))
+      icon_path = Files.local_path(nil, icon)
+      assert File.exists?(icon_path)
+
+      # the icon's file listed under the image row, as a definition added to it leaves it
+      added = %{"id" => icon.file.id, "width" => 142, "height" => 142, "size" => 1, "mediaType" => "image/png"}
+
+      hand = %{image | file: %{image.file | metadata: Map.put(image.file.metadata, "icon:default", added)}}
+
+      Files.delete_files(ImageUploader, hand, current_user: creator)
+
+      refute File.exists?(icon_path)
+      refute File.exists?(Files.local_path(nil, image))
+    end
+
+    test "a soft delete keeps every file", %{creator: creator} do
+      assert {:ok, media} = Files.upload(ImageUploader, creator, built_png(4000, 3000, "big.png"))
+      assert [_, _] = stored_files(creator)
+
+      assert {:ok, _} = Media.soft_delete(media)
+
+      assert [_, _] = stored_files(creator)
+    end
   end
 end

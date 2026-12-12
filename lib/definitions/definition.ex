@@ -86,10 +86,16 @@ defmodule Bonfire.Files.Definition do
         |> debug()
       end
 
-      def build_metadata(%{thumbnail: %{} = thumbnail, default: %{}}, storage, opts) do
-        with {:ok, %{id: id}} <-
-               store(%Bonfire.Files.Versions{thumbnail: thumbnail}, storage, opts) do
-          %{thumbnail: id}
+      # the stored versions besides the default: the thumbnail (a bare id, as always) and any other (a map, see `Bonfire.Files.Definition.store_extra_versions/4`), then what the definition adds of its own
+      def build_metadata(
+            %Bonfire.Files.Versions{files: %{default: %{}} = files} = upload,
+            storage,
+            opts
+          )
+          when map_size(files) > 1 do
+        with {:ok, stored} <-
+               Bonfire.Files.Definition.store_extra_versions(__MODULE__, upload, storage, opts) do
+          Map.merge(own_metadata(upload), stored)
         end
       end
 
@@ -100,7 +106,18 @@ defmodule Bonfire.Files.Definition do
            Bonfire.Files.IconUploader,
            Bonfire.Files.InstanceIconUploader
          ] do
-        def build_metadata(%{default: %{path: path}}, _storage, _opts) when is_binary(path) do
+        # the image uploaders read the blurhash and size of the default file (a bare `%{default: %{path: path}}` too)
+        def build_metadata(%{} = upload, _storage, _opts), do: own_metadata(upload)
+
+        defp own_metadata(%{files: %{default: %{path: path}}}) when is_binary(path),
+          do: image_metadata(path)
+
+        defp own_metadata(%{default: %{path: path}}) when is_binary(path),
+          do: image_metadata(path)
+
+        defp own_metadata(_upload), do: %{}
+
+        defp image_metadata(path) do
           %{}
           |> then(fn meta ->
             if hash = Bonfire.Files.Blurred.make_blurhash(path),
@@ -121,6 +138,8 @@ defmodule Bonfire.Files.Definition do
           end)
           |> debug()
         end
+      else
+        defp own_metadata(_upload), do: %{}
       end
 
       def build_metadata(upload, storage, opts) do
@@ -138,6 +157,99 @@ defmodule Bonfire.Files.Definition do
       defoverridable storage_dir: 2, preset_size: 0
     end
   end
+
+  @doc "The short name of a definition, used in the name of the files and keys of its versions: the module's last part without `Uploader`, underscored (`Bonfire.Files.IconUploader` gives `\"icon\"`), or `nil` for an atom that is not a module."
+  def short_name(module) when is_atom(module) do
+    if String.starts_with?(Atom.to_string(module), "Elixir."), do: do_short_name(module)
+  end
+
+  defp do_short_name(module) do
+    module
+    |> Module.split()
+    |> List.last()
+    |> String.replace_suffix("Uploader", "")
+    |> Macro.underscore()
+  end
+
+  @doc """
+  Stores the versions of an upload besides its default one, with the definition's own `store/3`, and gives what goes in the locator's metadata (or the error of the first store that failed):
+  - the thumbnail is stored under the name it has, and its key holds a bare id
+  - any other version is stored as `<name of the default file without extension>.<definition>-<version><its extension>`, and its key holds a map with the `id`, `width`, `height`, `size` and `mediaType` of the stored file
+  """
+  def store_extra_versions(module, %Bonfire.Files.Versions{files: files} = upload, storage, opts) do
+    base = upload |> Entrepot.Upload.name() |> Path.rootname()
+
+    files
+    |> Enum.reject(fn {version, _} -> version == :default end)
+    |> Enum.sort()
+    |> Enum.reduce_while({:ok, %{}}, fn
+      # the same file as the default one: not stored twice, its id is the default's (see `resolve_same_as_default/1`)
+      {version, %{same_as: :default, path: path}}, {:ok, stored} ->
+        {:cont, {:ok, Map.put(stored, key(version), Map.put(value(version, nil, %{path: path}), "same_as", "default"))}}
+
+      {version, file}, {:ok, stored} ->
+        store_opts =
+          if version == :thumbnail,
+            do: opts,
+            else: Keyword.put(opts, :name, version_file_name(base, module, version, file))
+
+        case module.store(%Bonfire.Files.Versions{files: %{version => file}}, storage, store_opts) do
+          {:ok, %{id: id}} ->
+            {:cont, {:ok, Map.put(stored, key(version), value(version, id, file))}}
+
+          error ->
+            {:halt, error}
+        end
+    end)
+  end
+
+  defp key(:thumbnail), do: :thumbnail
+  defp key(version), do: to_string(version)
+
+  defp value(:thumbnail, id, _file), do: id
+
+  defp value(_version, id, %{path: path}), do: version_value(id, path)
+
+  @doc "What the locator's metadata holds of a stored version: its `id`, and the `width`, `height`, `size` and `mediaType` read from the file at `path`."
+  def version_value(id, path) do
+    {width, height} =
+      case Bonfire.Files.MediaEdit.dimensions(path) do
+        {_, _} = size -> size
+        _ -> {nil, nil}
+      end
+
+    {:ok, info} = Bonfire.Files.extract_metadata(path)
+
+    %{
+      "id" => id,
+      "width" => width,
+      "height" => height,
+      "size" => info.size,
+      "mediaType" => info.media_type
+    }
+  end
+
+  @doc "Gives a version that is the default file (`\"same_as\" => \"default\"`, made when the upload's `max` is the file stored as the default) the id of the stored default file."
+  def resolve_same_as_default(%Entrepot.Locator{id: id, metadata: %{} = metadata} = locator) do
+    metadata =
+      Map.new(metadata, fn
+        {key, %{"same_as" => "default"} = version} ->
+          {key, version |> Map.delete("same_as") |> Map.put("id", id)}
+
+        other ->
+          other
+      end)
+
+    %{locator | metadata: metadata}
+  end
+
+  def resolve_same_as_default(other), do: other
+
+  defp version_file_name(base, _module, :max, %{filename: filename}),
+    do: "#{base}.max#{Path.extname(filename)}"
+
+  defp version_file_name(base, module, version, %{filename: filename}),
+    do: "#{base}.#{short_name(module)}-#{version}#{Path.extname(filename)}"
 
   defmacro __before_compile__(_env) do
     quote do

@@ -37,7 +37,11 @@ defmodule Bonfire.Files.Prepare do
   defp do_prepare(definition, {%LocalFile{} = file, scope}) do
     case definition.validate({file, scope}) do
       result when result == true or result == :ok ->
-        versions = put_versions(definition, {file, scope})
+        versions =
+          with {:ok, versions} <- put_versions(definition, {file, scope}) do
+            {:ok, Bonfire.Files.MaxVersion.add(definition, versions, file, scope)}
+          end
+
         cleanup!(file)
         versions
 
@@ -64,7 +68,7 @@ defmodule Bonfire.Files.Prepare do
     )
     |> case do
       {:ok, versions} ->
-        {:ok, struct(Bonfire.Files.Versions, versions)}
+        {:ok, %Bonfire.Files.Versions{files: versions}}
 
       # `[{version, reason}]`, which `Bonfire.Files.upload/5` turns into a refusal. A timeout carries the limit it ran past, for the log
       {:error, errors} ->

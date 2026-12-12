@@ -133,7 +133,7 @@ defmodule Bonfire.Files.Media.Migrations do
   @media_original_hash_index "bonfire_files_media_original_hash_index"
 
   @doc """
-  A partial btree index on the hash of the original upload and the definition (`metadata->>'original_hash'`, `metadata->>'module'`), for `Bonfire.Files.Media.get_by_original_hash/2`. Only live rows that carry a hash contribute entries.
+  A partial btree index on the hash of the original upload and the definition (`metadata->>'original_hash'`, `metadata->>'module'`), for `Bonfire.Files.Media.get_by_original_hash/1` (by its first column). Only live rows that carry a hash contribute entries.
 
   Built `CONCURRENTLY` by default as `add_media_source_urls_index/0`, so the migration must set `@disable_ddl_transaction true` + `@disable_migration_lock true`.
   """

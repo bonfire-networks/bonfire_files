@@ -299,6 +299,36 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       refute_received :prepared
     end
 
+    test "a URL whose row already holds another definition's file needs no job and no request, and comes back with that definition's versions added",
+         %{me: me} do
+      url = URI.to_string(static_server(:s, "image/png", @png))
+      assert {:ok, _} = Files.cache_remote(hotlink(me, url))
+      assert hits() == 1
+
+      # the same attachment arrives again, as an icon
+      assert {:ok, again} =
+               Files.save_url_as_media(
+                 me,
+                 url,
+                 %{media_type: "image/png", client_name: url},
+                 Bonfire.Files.IconUploader
+               )
+
+      refute Bonfire.Files.RemoteMedia.needs_file?(again)
+      assert Bonfire.Files.RemoteMedia.queue(again) == []
+      assert is_map(reload(again).file.metadata["icon:default"])
+      assert reload(again).metadata["module"] == "Elixir.Bonfire.Files.ImageUploader"
+      assert hits() == 0
+    end
+
+    test "control: a row with no stored file is still a row that needs one", %{me: me} do
+      url = URI.to_string(static_server(:s, "image/png", @png))
+      row = hotlink(me, url)
+
+      assert Bonfire.Files.RemoteMedia.needs_file?(row)
+      assert hits() == 0
+    end
+
     test "a refusal leaves the row as it was, and no temp file", %{me: me} do
       before = temp_files()
 

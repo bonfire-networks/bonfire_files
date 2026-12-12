@@ -1442,7 +1442,7 @@ defmodule Bonfire.Files.Media do
       {{:ok, media}, {extra, fetched_extra}} ->
         # dedup-hit (same canonical): also record this source url on the existing Media, so a later
         # lookup by it (another variant of the same article) finds it directly
-        media = maybe_append_source_url(current_user, media, url)
+        media = append_source_url(current_user, media, url)
 
         if opts[:update_existing] do
           media = from_ok(refresh_existing(current_user, media, extra, fetched_extra, opts))
@@ -1508,9 +1508,8 @@ defmodule Bonfire.Files.Media do
 
   defp maybe_put_source_url(metadata, _url, _path), do: metadata
 
-  # on a dedup-hit, add this (slash-normalized) source url to the existing Media's metadata["urls"]
-  # The url is recorded only because fetching it resolved to this Media's canonical (a lookup index, derived data), so any caller may add it: the write skips the check, naming the caller.
-  defp maybe_append_source_url(current_user, %Media{} = media, url) when is_binary(url) do
+  @doc "On a dedup hit, adds this (slash-normalized) source url to the existing Media's `metadata[\"urls\"]`, where `get_by_url/2` finds it. The url is recorded only because fetching it resolved to this Media (a lookup index, derived data), so any caller may add it: the write skips the boundary check."
+  def append_source_url(current_user, %Media{} = media, url) when is_binary(url) do
     source = Bonfire.Common.URIs.strip_trailing_slash(url)
     urls = e(media.metadata, "urls", []) |> List.wrap()
 
@@ -1529,7 +1528,7 @@ defmodule Bonfire.Files.Media do
     end
   end
 
-  defp maybe_append_source_url(_current_user, media, _url), do: media
+  def append_source_url(_current_user, media, _url), do: media
 
   @doc """
   Finds a Media by a url, matching either the primary `path` (the canonical) or a source url recorded
@@ -1564,13 +1563,17 @@ defmodule Bonfire.Files.Media do
   def get_by_url(_, _), do: {:error, :not_found}
 
   @doc """
-  Whether `media` can stand for a file that the definition `module` would store: nothing is stored on it (a link to the origin, whose file a job may still store), or what is stored was made by that definition (`metadata["module"]`, which `get_by_original_hash/2` matches too). With no definition (`nil`: it is chosen after the download, from the bytes) any row can.
+  Whether `media` can stand for a file that the definition `module` would store: nothing is stored on it (a link to the origin, whose file a job may still store), what is stored was made by that definition (`metadata["module"]`), the definition's versions were added to it, or it has a `max` file to make them from (`Bonfire.Files.AddedVersions.add/2` adds them when the row is used). With no definition (`nil`: it is chosen after the download, from the bytes) any row can.
   """
   def reusable?(%Media{}, nil), do: true
   def reusable?(%Media{file: nil}, _module), do: true
 
-  def reusable?(%Media{metadata: %{} = metadata}, module) when is_atom(module),
-    do: Map.get(metadata, "module") == Atom.to_string(module)
+  # what is stored was made by that definition, or the row has a `max` that the definition's versions can be made from (`Bonfire.Files.AddedVersions`)
+  def reusable?(%Media{metadata: %{} = metadata} = media, module) when is_atom(module),
+    do:
+      Map.get(metadata, "module") == Atom.to_string(module) or
+        Bonfire.Files.AddedVersions.has_definition?(media, module) or
+        Bonfire.Files.AddedVersions.can_add?(media)
 
   def reusable?(_media, _module), do: false
 
@@ -1615,18 +1618,14 @@ defmodule Bonfire.Files.Media do
     end
   end
 
-  @doc "The live Media with a stored file whose original upload had this hash (see `Bonfire.Files.OriginalHash`) and was made by this definition module, as `{:ok, media}`, else `{:error, :not_found}`. Rows from before hashes were recorded are not found."
-  def get_by_original_hash(hash, module)
-      when is_binary(hash) and is_atom(module) and not is_nil(module) do
+  @doc "The live Media with a stored file whose original upload had this hash (see `Bonfire.Files.OriginalHash`) (whatever definition made it), as `{:ok, media}`, else `{:error, :not_found}`. Rows from before hashes were recorded are not found."
+  def get_by_original_hash(hash) when is_binary(hash) do
     import Ecto.Query
 
     # no `limit` or `order_by`, on purpose (as `get_by_source_url/1`): either can make Postgres plan a scan of the primary key or the table instead of the `bonfire_files_media_original_hash_index`. A reusing row does not carry the hash, so a hash is on one row and the first is taken here
-    module_name = Atom.to_string(module)
-
     from(m in Media,
       where:
-        fragment("?->>'original_hash' = ?", m.metadata, ^hash) and
-          fragment("?->>'module' = ?", m.metadata, ^module_name) and is_nil(m.deleted_at) and
+        fragment("?->>'original_hash' = ?", m.metadata, ^hash) and is_nil(m.deleted_at) and
           not is_nil(m.file)
     )
     |> repo().all()
@@ -1636,7 +1635,7 @@ defmodule Bonfire.Files.Media do
     end
   end
 
-  def get_by_original_hash(_, _), do: {:error, :not_found}
+  def get_by_original_hash(_), do: {:error, :not_found}
 
   @doc "Whether another live Media (not soft-deleted) holds the same stored file as `media`: the same storage and locator id, which the `bonfire_files_media_file_index` covers. Deleting the file of one of them would break the other."
   def stored_file_shared?(%Media{

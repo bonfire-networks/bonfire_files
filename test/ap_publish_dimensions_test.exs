@@ -193,4 +193,73 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       refute Map.has_key?(out, "height")
     end
   end
+
+  describe "the list of stored versions of a row" do
+    alias Bonfire.Files.TestSizesUploader
+
+    test "gives each stored size, the largest first, with the url and size of its file" do
+      creator = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
+
+      path = Path.join(System.tmp_dir!(), "sizes_#{System.unique_integer([:positive])}.png")
+      Image.new!(1000, 900, color: [10, 120, 200]) |> Image.write!(path)
+      on_exit(fn -> File.rm(path) end)
+
+      assert {:ok, media} = Files.upload(TestSizesUploader, creator, %{path: path, filename: "s.png"})
+      assert {:ok, media} = Media.one(id: media.id)
+
+      assert [first, second, third] = Files.stored_versions_list(media)
+      assert [{800, 720}, {400, 360}, {100, 90}] = Enum.map([first, second, third], &{&1.width, &1.height})
+      assert length(Enum.uniq_by([first, second, third], & &1.url)) == 3
+
+      for {entry, version} <- [{first, nil}, {second, "large"}, {third, "small"}] do
+        file = Files.local_path(nil, media, version)
+        assert {entry.width, entry.height} == MediaEdit.dimensions(file)
+        assert entry.size == File.stat!(file).size
+        assert entry.media_type == "image/png"
+        assert entry.url =~ "/files/redir/"
+      end
+    end
+
+    test "lists the version a fit definition added (a post image), not a crop one (an icon), each url once" do
+      alias Bonfire.Files.RemoteTestServers
+      RemoteTestServers.use_real_http_adapter()
+      me = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
+
+      bytes = Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+      uri = RemoteTestServers.static_server(:q112, "image/png", bytes) |> URI.to_string()
+      upload_as = &Files.upload(&1, me, uri, %{}, skip_fetching_remote: false)
+
+      assert {:ok, banner} = upload_as.(BannerUploader)
+      assert {:ok, _} = upload_as.(ImageUploader)
+      assert {:ok, _} = upload_as.(IconUploader)
+      assert {:ok, media} = Media.one(id: banner.id)
+
+      # control: both added versions are in the row
+      assert is_map(media.file.metadata["image:default"])
+      assert is_map(media.file.metadata["icon:default"])
+
+      list = Files.stored_versions_list(media)
+      sizes = Enum.map(list, &{&1.width, &1.height})
+
+      assert {700, 438} in sizes
+      refute {IconUploader.max_size(), IconUploader.max_size()} in sizes
+      assert length(Enum.uniq_by(list, & &1.url)) == length(list)
+      assert sizes == Enum.sort_by(sizes, fn {w, h} -> -((w || 0) * (h || 0)) end)
+    end
+
+    test "a one-version row gives one entry, the one ap_publish_activity sends" do
+      creator = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
+      media = uploaded(IconUploader, 100, 100)
+
+      assert [entry] = Files.stored_versions_list(media)
+      out = Files.ap_publish_activity(media)
+      assert entry.url == out["url"]
+      assert entry.media_type == out["mediaType"]
+      assert entry.width == out["width"] and entry.height == out["height"]
+      assert entry.size == out["size"]
+    end
+  end
 end

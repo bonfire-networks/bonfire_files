@@ -53,6 +53,36 @@ defmodule Bonfire.Files.MoveToStorageTest do
     assert Files.remote_url(moved) =~ "move_test_storage"
   end
 
+  test "an image with a max file and an added definition: every file is copied, each version's URL is the destination's, and no cached URL stays",
+       %{me: me} do
+    path = Path.join(System.tmp_dir!(), "move_#{System.unique_integer([:positive])}.png")
+    Image.new!(800, 2000, color: [10, 120, 200]) |> Image.write!(path)
+    on_exit(fn -> File.rm(path) end)
+
+    {:ok, media} =
+      Files.upload(ImageUploader, me, %{path: path, filename: "m.png"}, %{}, update_existing: :force)
+
+    {:ok, media} = Bonfire.Files.AddedVersions.add(media, Bonfire.Files.IconUploader)
+
+    ids =
+      [media.file.id | for(k <- ["max", "icon:default"], do: media.file.metadata[k]["id"])]
+
+    assert length(Enum.uniq(ids)) == 3
+
+    # cached, so the move has to clear each
+    for version <- [nil, "max", "icon:default"] do
+      refute Files.remote_url(nil, media, version) =~ "move_test_storage"
+    end
+
+    assert {:ok, moved} = Files.move_to_storage(media, MoveTestStorage)
+
+    for id <- ids, do: assert(File.read!(dest_path(id)) == File.read!(source_path(id)))
+
+    for version <- [nil, "max", "icon:default"] do
+      assert Files.remote_url(nil, moved, version) =~ "move_test_storage"
+    end
+  end
+
   test "a PDF: the file and its thumbnail are both copied, the locator's metadata is unchanged",
        %{me: me} do
     {:ok, media} = Files.upload(DocumentUploader, me, pdf_file(), %{}, update_existing: :force)
