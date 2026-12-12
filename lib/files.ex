@@ -245,9 +245,13 @@ defmodule Bonfire.Files do
       insert_upload(context, file, file_info, attrs, id, module, new_paths)
     else
       # a version that failed: a refusal made by its transformation, or what it failed with (a missing tool, a tool's error, a timeout)
-      {:error, [{_version, reason} | _]} ->
+      {:error, [{version, reason} | _]} ->
         {:error,
-         version_failure(reason, e(attrs, :client_name, nil) || Path.basename(upload_filename))}
+         version_failure(
+           reason,
+           e(attrs, :client_name, nil) || Path.basename(upload_filename),
+           version
+         )}
 
       {:error, [error]} ->
         error(error)
@@ -463,12 +467,18 @@ defmodule Bonfire.Files do
   end
 
   # what a version's transformation failed with: a refusal it made is passed on as it is, and anything else (a missing tool, a tool's error output, a timeout, an exit) becomes a readable error naming the file, the reason logged
-  defp version_failure({:error, reason}, name), do: version_failure(reason, name)
-  defp version_failure(%Bonfire.Fail{} = fail, _name), do: fail
+  # the version is named in the log only
+  defp version_failure({:error, reason}, name, version),
+    do: version_failure(reason, name, version)
 
-  defp version_failure({:missing_executable, tool} = reason, name) do
+  defp version_failure(%Bonfire.Fail{} = fail, _name, _version), do: fail
+
+  defp version_failure({:missing_executable, tool} = reason, name, version) do
     # the tool's name goes to the log only, the person uploading has no use for it
-    warn(reason, "Could not process #{name}, a tool it needs is not installed: #{inspect(tool)}")
+    warn(
+      reason,
+      "Could not process #{name}, version #{inspect(version)}, a tool it needs is not installed: #{inspect(tool)}"
+    )
 
     %Bonfire.Fail{
       code: :file_processing_failed,
@@ -477,8 +487,17 @@ defmodule Bonfire.Files do
     }
   end
 
-  defp version_failure(reason, name) do
-    warn(reason, "Could not process #{name}")
+  defp version_failure(reason, name, version) do
+    case reason do
+      {:timeout, ms} ->
+        warn(
+          reason,
+          "Could not process #{name}, version #{inspect(version)}, timed out after #{ms} ms"
+        )
+
+      _ ->
+        warn(reason, "Could not process #{name}, version #{inspect(version)}")
+    end
 
     %Bonfire.Fail{
       code: :file_processing_failed,

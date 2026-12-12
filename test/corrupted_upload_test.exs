@@ -26,6 +26,44 @@ defmodule Bonfire.Files.CorruptedUploadTest do
     assert stored_files(creator) == []
   end
 
+  describe "the log of a refused upload" do
+    import ExUnit.CaptureLog
+
+    test "names the version that failed" do
+      creator = fake_user!()
+      path = Path.join(@fixtures, "corrupted/corrupted.jpg")
+
+      log =
+        capture_log(fn ->
+          assert {:error, %Bonfire.Fail{}} =
+                   Files.upload(ImageUploader, creator, %{path: path, filename: "holiday.jpg"}, %{
+                     client_name: "holiday.jpg"
+                   })
+        end)
+
+      assert log =~ "Could not process holiday.jpg, version :default"
+    end
+
+    test "gives the time limit of a version that ran out of time" do
+      creator = fake_user!()
+
+      # bigger than the image bounds, so it is resized by a tool, which can't finish in a millisecond
+      path = Path.join(@fixtures, "600x800.png")
+      Process.put([:bonfire_files, :version_timeout], 1)
+
+      log =
+        capture_log(fn ->
+          assert {:error, %Bonfire.Fail{}} =
+                   Files.upload(ImageUploader, creator, %{path: path, filename: "big.png"}, %{
+                     client_name: "big.png"
+                   })
+        end)
+
+      assert log =~ "Could not process big.png, version :default"
+      assert log =~ "timed out after 1 ms"
+    end
+  end
+
   test "control: a valid JPEG uploads" do
     creator = fake_user!()
     path = Path.join(@fixtures, "tn_150.jpg")

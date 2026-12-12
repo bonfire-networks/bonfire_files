@@ -241,7 +241,8 @@ defmodule Bonfire.Files.MediaEdit do
         {:ffmpeg,
          fn input, output ->
            # a list, so a path with a space in it stays one argument (see `image/3`)
-           ["-hide_banner", "-i", input, "-frames:v", "1"] ++
+           # -nostdin: never wait on a prompt (eg. to overwrite the output) until the timeout
+           ["-hide_banner", "-nostdin", "-i", input, "-frames:v", "1"] ++
              [
                "-vf",
                "thumbnail=150,scale=w='min(iw,#{max_width})':h='min(ih,#{max_height})':force_original_aspect_ratio=decrease",

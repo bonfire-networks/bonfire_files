@@ -39,6 +39,14 @@ defmodule Bonfire.Files.MediaEditRunnerTest do
            "the tool process is still running after the timeout"
   end
 
+  # a tool that reads its input could wait on a prompt (eg. "Overwrite? [y/N]") until the timeout
+  test "ffmpeg is told not to read its input when it takes a video's poster frame" do
+    Process.put([:bonfire_files, :choose_executable, "ffmpeg"], true)
+
+    assert {:ffmpeg, args, "jpg"} = MediaEdit.thumbnail_video("clip.mp4", "644x362", [])
+    assert "-nostdin" in args.("in.mp4", "out.jpg")
+  end
+
   defp wait_until_gone(pattern, left) do
     case System.cmd("pgrep", ["-f", pattern]) do
       {_, 1} ->

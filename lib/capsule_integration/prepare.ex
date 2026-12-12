@@ -50,12 +50,14 @@ defmodule Bonfire.Files.Prepare do
   end
 
   defp put_versions(definition, {file, scope}) do
+    timeout = version_timeout(definition)
+
     definition.versions()
     |> Entrepot.Versions.process(file,
       transform: fn version, file -> definition.transform(version, {file, scope}) end,
       tool_available?: &Bonfire.Files.MediaEdit.tool_available?/1,
       async: definition.async(),
-      timeout: version_timeout(definition),
+      timeout: timeout,
       file_name: fn version, file -> definition.filename(version, {file, scope}) end,
       # the transforms read settings and config put in the calling process
       spawn: &Utils.apply_task(:async, &1)
@@ -64,9 +66,17 @@ defmodule Bonfire.Files.Prepare do
       {:ok, versions} ->
         {:ok, struct(Bonfire.Files.Versions, versions)}
 
-      # `[{version, reason}]`, which `Bonfire.Files.upload/5` turns into a refusal
+      # `[{version, reason}]`, which `Bonfire.Files.upload/5` turns into a refusal. A timeout carries the limit it ran past, for the log
       {:error, errors} ->
-        error(errors)
+        errors
+        |> Enum.map(fn
+          {version, reason} when reason in [:timeout, {:error, :timeout}] ->
+            {version, {:timeout, timeout}}
+
+          other ->
+            other
+        end)
+        |> error()
     end
   end
 
