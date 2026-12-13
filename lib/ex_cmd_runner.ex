@@ -65,5 +65,9 @@ defmodule Bonfire.Files.ExCmdRunner do
       {_output, nil} -> {:error, {:unexpected_exit_state, nil}}
       {output, status} -> {IO.iodata_to_binary(output), status}
     end
+  rescue
+    # an argument the OS can't take (eg. the bytes of an image where a path is expected) makes ExCmd raise before the command starts: the task is linked to the caller, so it gives an error rather than crashing the caller
+    e in [ArgumentError, UnicodeConversionError] ->
+      {:error, {:invalid_args, Exception.message(e)}}
   end
 end

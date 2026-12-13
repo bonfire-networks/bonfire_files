@@ -23,6 +23,14 @@ defmodule Bonfire.Files.ExCmdRunnerTest do
              ExCmdRunner.run("sh", ["-c", script], timeout: 5_000, error_lines: 2)
   end
 
+  # the bytes of a PNG (not valid text) where a path is expected: the caller gets an error, and is not crashed through its link to the task
+  test "an argument that is not valid text gives an error rather than crashing the caller" do
+    assert {:error, {:invalid_args, _}} =
+             ExCmdRunner.run("echo", [<<137, 80, 78, 71, 13, 10, 26, 10, 0, 255>>],
+               timeout: 5_000
+             )
+  end
+
   test "keeps 10 lines by default" do
     script = "for i in $(seq 1 15); do echo line$i; done; exit 1"
 

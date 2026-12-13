@@ -1158,7 +1158,7 @@ defmodule Bonfire.Files.MediaEdit do
 
   4. the header bytes of the file (`Bonfire.Files.ImageHeader.size/1`, needing no tool), for a PNG, JPEG, WebP or GIF. It trusts the size the file declares, and a decoder can still refuse the file. It is always tried, as it needs no tool, so it can't be turned off.
 
-  The two command line tools and the header reader read a path only: for a binary or a stream, which would need a temp file, they are not tried and the result is `nil` when `Image` is not available. Each process is run through the configured runner, so it is killed at the version timeout.
+  The two command line tools and the header reader read a path only. For the bytes of an image, use `dimensions_of_bytes/1`, which reads the header from memory when `Image` is not available. Bytes given here anyway give `nil` (and an error log) when `Image` is not available. A stream is read by `Image` only. Each process is run through the configured runner, so it is killed at the version timeout.
 
   Returns `nil` when no tool is installed and the header is not one of those four types (or is cut short), or none can read the file. Callers that need a size to decide (eg. whether two files are the same size) must treat `nil` as "unknown".
   """
@@ -1189,14 +1189,26 @@ defmodule Bonfire.Files.MediaEdit do
     _ -> nil
   end
 
-  defp cli_dimensions(path) when is_binary(path),
-    do: vips_header_dimensions(path) || identify_dimensions(path)
+  # the tools take a path: the bytes of an image given by mistake are refused by the runner (`Bonfire.Files.ExCmdRunner`) as invalid arguments, which gives no size rather than a crash
+  defp cli_dimensions(path) when is_binary(path) do
+    vips_header_dimensions(path) || identify_dimensions(path)
+  end
 
   defp cli_dimensions(_), do: nil
 
   defp header_dimensions(path) when is_binary(path), do: Bonfire.Files.ImageHeader.size(path)
-
   defp header_dimensions(_), do: nil
+
+  @doc """
+  Returns the pixel dimensions of an image held in memory (eg. a fetched icon) as `{width, height}`, or `nil` if they can't be read.
+
+  Uses the `Image` library when `choose_executable/2` finds it, else the header bytes (`Bonfire.Files.ImageHeader.size_of_bytes/1`, a PNG, JPEG, WebP or GIF only). The command line tools are not tried, as they take a path: without `Image`, the size of another type (AVIF, HEIC, TIFF, SVG) is `nil`. For an image on disk, use `dimensions/1`.
+  """
+  def dimensions_of_bytes(bytes) when is_binary(bytes) do
+    image_dimensions(bytes) || Bonfire.Files.ImageHeader.size_of_bytes(bytes)
+  end
+
+  def dimensions_of_bytes(_), do: nil
 
   defp vips_header_dimensions(path) do
     with exe when is_binary(exe) <- choose_executable(:dimensions, "vipsheader"),

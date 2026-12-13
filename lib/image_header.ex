@@ -26,6 +26,30 @@ defmodule Bonfire.Files.ImageHeader do
   def size(_), do: nil
 
   @doc """
+  The `{width, height}` that the bytes of an image declare (eg. a fetched icon held in memory), read as `size/1` reads a file, with the same types and limits. `nil` when they aren't a PNG, JPEG, WebP or GIF, or the header is cut short.
+
+  The bytes are read in memory, with no temp file. For an image on disk, use `size/1`, which reads only the first bytes of the file rather than the whole file.
+  """
+  def size_of_bytes(bytes) when is_binary(bytes) do
+    with {:ok, io} <- :file.open(bytes, [:ram, :binary, :read]) do
+      try do
+        case read_size(io) do
+          {width, height} when width > 0 and height > 0 -> {width, height}
+          _ -> nil
+        end
+      after
+        :file.close(io)
+      end
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  def size_of_bytes(_), do: nil
+
+  @doc """
   Whether the file at `path` ends where its format says it does: a PNG with its `IEND` chunk last, a JPEG with its end marker (`FFD9`, allowing zero bytes of padding after it), a WebP whose RIFF size is the size of the file minus its 8 header bytes.
 
   This catches a file cut short (an interrupted upload, a truncated download), which has a sound header and so still gives a size. It cannot find damage in the middle of the data: for that, decode the file (`Bonfire.Files.MediaEdit` with a tool installed). A file of another type (GIF, AVIF, HEIC, TIFF, SVG, or text that is no image) is not judged and gives `true`; a file that can't be read gives `false`. Takes a path only. A JPEG or WebP with other data appended after its end is not complete by this check.

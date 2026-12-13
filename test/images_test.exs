@@ -532,6 +532,30 @@ defmodule Bonfire.Files.ImagesTest do
       end
     end
 
+    # as in test CI, where `Image` is not compiled: the bytes of an image (eg. `Bonfire.UI.Common.SEOImage` measuring a fetched icon) are measured from their header, with no command line tool, which takes a path only
+    test "the bytes of an image give its size when the Image library is missing" do
+      tool_off(Image)
+
+      assert {600, 800} == Bonfire.Files.MediaEdit.dimensions_of_bytes(File.read!(@png))
+    end
+
+    test "the bytes of an image give its size with the Image library" do
+      assert {600, 800} == Bonfire.Files.MediaEdit.dimensions_of_bytes(File.read!(@png))
+    end
+
+    # `dimensions/1` takes a path: bytes given by mistake reach the command line tools, whose runner raises on them
+    test "the bytes of an image given where a path is expected give no size and no crash when the Image library is missing" do
+      tool_off(Image)
+
+      assert nil == Bonfire.Files.MediaEdit.dimensions(File.read!(@png))
+    end
+
+    test "bytes that are no image give no size" do
+      tool_off(Image)
+
+      assert nil == Bonfire.Files.MediaEdit.dimensions_of_bytes("not an image")
+    end
+
     # the header bytes of a PNG, JPEG, WebP or GIF are read with no tool (`Bonfire.Files.ImageHeader`), so the size of a file of another type is what is unknown when no tool is installed
     test "an image's size is unknown when no tool to read it is installed and it is not a PNG, JPEG, WebP or GIF" do
       tool_off(Image)
@@ -590,6 +614,13 @@ defmodule Bonfire.Files.ImagesTest do
           assert {h, ""} = Integer.parse(vipsheader("height", path))
           assert {w, h} == Bonfire.Files.ImageHeader.size(path)
         end
+      end
+
+      test "ImageHeader reads the same size from the bytes of #{rel} as from its path" do
+        path = unquote(path)
+
+        assert Bonfire.Files.ImageHeader.size(path) ==
+                 Bonfire.Files.ImageHeader.size_of_bytes(File.read!(path))
       end
     end
 
