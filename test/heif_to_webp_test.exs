@@ -38,6 +38,9 @@ defmodule Bonfire.Files.HeifToWebpTest do
     for {branch, tools} <- @tool_branches,
         fixture <- ["gps.heic", "gps.avif"],
         readable?.(tools, fixture) do
+      # forcing the `Image` branch needs the library compiled in (not in test CI)
+      if branch == "Image library only", do: @tag(:image_lib)
+
       test "an image upload of #{fixture} is stored as a WebP within the limit, with no GPS, with #{branch}" do
         use_tools(unquote(Macro.escape(tools)))
         set_limits()
@@ -62,6 +65,8 @@ defmodule Bonfire.Files.HeifToWebpTest do
         fixture <- ["small_gps.heic", "small_gps.avif"],
         uploader <- [ImageUploader, EmojiUploader],
         readable?.(tools, fixture) do
+      if branch == "Image library only", do: @tag(:image_lib)
+
       test "#{inspect(uploader)} converts #{fixture}, already small, to a WebP with no GPS, with #{branch}" do
         use_tools(unquote(Macro.escape(tools)))
         set_limits()
@@ -78,6 +83,8 @@ defmodule Bonfire.Files.HeifToWebpTest do
     end
 
     for {branch, tools} <- @tool_branches, readable?.(tools, "gps.heic") do
+      if branch == "Image library only", do: @tag(:image_lib)
+
       test "an emoji of gps.heic is shrunk to the emoji size as a WebP with no GPS, with #{branch}" do
         use_tools(unquote(Macro.escape(tools)))
         set_limits()

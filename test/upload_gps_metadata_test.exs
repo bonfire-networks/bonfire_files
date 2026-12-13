@@ -148,6 +148,9 @@ defmodule Bonfire.Files.UploadGpsMetadataTest do
 
   if System.find_executable("exiftool") do
     for {branch, tools} <- @tool_branches, {fixture, uploader} <- @branch_cases do
+      # forcing the `Image` branch needs the library compiled in (not in test CI)
+      if branch == "Image library only", do: @tag(:image_lib)
+
       test "keeps no GPS with #{branch}: #{fixture} via #{inspect(uploader)}" do
         for {name, val} <- unquote(Macro.escape(tools)),
             do: Process.put([:bonfire_files, :choose_executable, name], val)
