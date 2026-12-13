@@ -294,6 +294,7 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
   end
 
   describe "a FASP that stores media (decision/2 and the public baseline)" do
+    @describetag :fasp
     @rms %{"id" => "rms", "version" => "0.1"}
 
     setup do
@@ -318,17 +319,19 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
 
     defp fasp!(content_types) do
       {:ok, peer} =
-        Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
-          role: :client,
-          # one host for each FASP: a server is one row
-          base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
-          local_id: "replaced by the id of the AP Peer",
-          remote_id: "our-id-at-the-fasp",
-          private_key: Fasp.Keys.generate(),
-          remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
-          capabilities: [@rms],
-          state: :registered
-        })
+        Bonfire.Fasp.Adapter.insert_peer(
+          struct(Fasp.Peer, %{
+            role: :client,
+            # one host for each FASP: a server is one row
+            base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
+            local_id: "replaced by the id of the AP Peer",
+            remote_id: "our-id-at-the-fasp",
+            private_key: Fasp.Keys.generate(),
+            remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
+            capabilities: [@rms],
+            state: :registered
+          })
+        )
 
       Process.put({:content_types, peer.local_id}, content_types)
       peer

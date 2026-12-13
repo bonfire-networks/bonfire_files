@@ -7,6 +7,7 @@ defmodule Bonfire.Files.FaspProviderForTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   require Repatch
 
@@ -22,17 +23,19 @@ defmodule Bonfire.Files.FaspProviderForTest do
 
   defp fasp!(content_types, inserted_at) do
     {:ok, peer} =
-      Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
-        role: :client,
-        # one host for each FASP: a server is one row
-        base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
-        local_id: "replaced by the id of the AP Peer",
-        remote_id: "our-id-at-the-fasp",
-        private_key: Fasp.Keys.generate(),
-        remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
-        capabilities: [@rms],
-        state: :registered
-      })
+      Bonfire.Fasp.Adapter.insert_peer(
+        struct(Fasp.Peer, %{
+          role: :client,
+          # one host for each FASP: a server is one row
+          base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
+          local_id: "replaced by the id of the AP Peer",
+          remote_id: "our-id-at-the-fasp",
+          private_key: Fasp.Keys.generate(),
+          remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
+          capabilities: [@rms],
+          state: :registered
+        })
+      )
 
     Bonfire.Fasp.Peer.get(peer.local_id, :client)
     |> Ecto.Changeset.change(inserted_at: inserted_at)
@@ -80,7 +83,8 @@ defmodule Bonfire.Files.FaspProviderForTest do
 
   # the id of the row `provider_for/1` gives (the AP Peer's id, which is the `local_id` of the FASP)
   defp provider_for(type) do
-    with %Bonfire.Fasp.Client.PeerProvider{id: id} <- FilesFasp.provider_for(type), do: id
+    with %{__struct__: Bonfire.Fasp.Client.PeerProvider, id: id} <- FilesFasp.provider_for(type),
+         do: id
   end
 
   @old ~U[2026-01-01 00:00:00.000000Z]
@@ -136,10 +140,10 @@ defmodule Bonfire.Files.FaspProviderForTest do
     # the stale one is newer, so it would be first
     assert healthy.local_id == provider_for("image/png")
 
-    assert %Fasp.Peer{state: :unrecognised} =
+    assert %{__struct__: Fasp.Peer, state: :unrecognised} =
              Bonfire.Fasp.Adapter.get_peer_by_local_id(stale.local_id, :client)
 
-    assert %Fasp.Peer{state: :registered} =
+    assert %{__struct__: Fasp.Peer, state: :registered} =
              Bonfire.Fasp.Adapter.get_peer_by_local_id(healthy.local_id, :client)
 
     # still skipped once the 401 is known
@@ -158,7 +162,7 @@ defmodule Bonfire.Files.FaspProviderForTest do
     assert peer.local_id == provider_for("image/png")
     assert peer.local_id == provider_for("video/mp4")
 
-    assert %Fasp.Peer{state: :registered} =
+    assert %{__struct__: Fasp.Peer, state: :registered} =
              Bonfire.Fasp.Adapter.get_peer_by_local_id(peer.local_id, :client)
   end
 

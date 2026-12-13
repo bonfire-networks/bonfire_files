@@ -7,6 +7,7 @@ defmodule Bonfire.Files.FaspCheckHoldTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   use Oban.Testing, repo: Bonfire.Common.Repo
 

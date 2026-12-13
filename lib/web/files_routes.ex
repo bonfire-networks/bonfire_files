@@ -14,7 +14,9 @@ defmodule Bonfire.Files.Routes do
         get(
           "/files/placeholder/preparing",
           Bonfire.Files.Web.UploadRedirectController,
-          :placeholder, as: :placeholder_preview)
+          :placeholder,
+          as: :placeholder_preview
+        )
 
         get(
           "/files/redir/f/:target/:storage/data/uploads/:creator/:type/*path",

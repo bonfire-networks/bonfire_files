@@ -7,6 +7,7 @@ defmodule Bonfire.Files.RemoteMediaFaspWorkerTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   use Oban.Testing, repo: Bonfire.Common.Repo
 
@@ -43,16 +44,18 @@ defmodule Bonfire.Files.RemoteMediaFaspWorkerTest do
     key = Fasp.Keys.generate()
 
     {:ok, peer} =
-      Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
-        role: :client,
-        base_url: @base,
-        local_id: Fasp.Keys.generate_id(),
-        remote_id: "our-id-at-the-fasp",
-        private_key: Fasp.Keys.generate(),
-        remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
-        capabilities: [%{"id" => "rms", "version" => "0.1"}],
-        state: :registered
-      })
+      Bonfire.Fasp.Adapter.insert_peer(
+        struct(Fasp.Peer, %{
+          role: :client,
+          base_url: @base,
+          local_id: Fasp.Keys.generate_id(),
+          remote_id: "our-id-at-the-fasp",
+          private_key: Fasp.Keys.generate(),
+          remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
+          capabilities: [%{"id" => "rms", "version" => "0.1"}],
+          state: :registered
+        })
+      )
 
     Process.put(:ssrf_allow_hosts, ["fasp.example.com:443"])
     {:ok, me: me, peer: peer, key: key}

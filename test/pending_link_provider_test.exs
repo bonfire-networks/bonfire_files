@@ -7,6 +7,7 @@ defmodule Bonfire.Files.PendingLinkProviderTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 

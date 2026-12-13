@@ -375,6 +375,8 @@ defmodule Bonfire.Files.ImagesTest do
     for tool <- ["vipsthumbnail", "convert"] do
       @tool tool
 
+      # its fixture images are built with the Image library
+      @tag :image_lib
       test "#{tool}: a banner from a source bigger on one side only is cropped on that side only, and an avatar the same" do
         if only(@tool) do
           tall = built_png(800, 2000)

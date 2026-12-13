@@ -1203,16 +1203,31 @@ defmodule Bonfire.Files do
     end
   end
 
-  def cached_entrepot_url(%Entrepot.Locator{id: id} = locator, version \\ nil, opts \\ []) do
-    cache_key = "e_url:#{id}:#{version}"
-    # debug(cache_key, "cache_key")
+  @doc """
+  The URL of `locator` (for `version`), kept in the cache by the locator's path and version, for as long as `[:bonfire_files, :url_cache_ttl]` says.
 
-    Bonfire.Common.Cache.maybe_apply_cached(
-      &do_entrepot_url/3,
-      [locator, version, opts],
-      cache_key: cache_key,
-      expire: url_cache_ttl()
-    )
+  A locator in a `:lookup` `/files/redir` storage (see `redir_url/2`) is not cached, neither read from nor written to the cache: its URL is our own `/files/redir/<storage>/<path>` path, which costs nothing to build, and the cache is by path alone, so a stored copy would still be handed back for that path once the storage is an alias (the redirect would lead to itself).
+
+  Limits: whether a storage is a lookup is read from the config at each call. Alternative: `maybe_cached_entrepot_url/3` skips the cache for a permanent URL or with `cache: false`, and goes through this otherwise.
+  """
+  def cached_entrepot_url(
+        %Entrepot.Locator{id: id, storage: storage} = locator,
+        version \\ nil,
+        opts \\ []
+      ) do
+    if redir_storage_kind(storage) == :lookup do
+      do_entrepot_url(locator, version, opts)
+    else
+      cache_key = "e_url:#{id}:#{version}"
+      # debug(cache_key, "cache_key")
+
+      Bonfire.Common.Cache.maybe_apply_cached(
+        &do_entrepot_url/3,
+        [locator, version, opts],
+        cache_key: cache_key,
+        expire: url_cache_ttl()
+      )
+    end
   end
 
   defp do_entrepot_url(locator, version, opts \\ []) do

@@ -7,6 +7,7 @@ defmodule Bonfire.Files.FaspFederateOriginTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   alias Bonfire.Files
   alias Bonfire.Files.TestFaspProvider, as: Provider

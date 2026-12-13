@@ -195,6 +195,8 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
   end
 
   describe "the list of stored versions of a row" do
+    # its fixture images are built with the Image library
+    @describetag :image_lib
     alias Bonfire.Files.TestSizesUploader
 
     test "gives each stored size, the largest first, with the url and size of its file" do

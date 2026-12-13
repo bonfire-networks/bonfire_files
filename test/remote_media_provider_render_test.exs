@@ -7,6 +7,7 @@ defmodule Bonfire.Files.RemoteMediaProviderRenderTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :backend
+  @moduletag :fasp
 
   import Bonfire.UI.Common.Testing.Helpers, only: [conn: 1, wait_async: 1]
   import PhoenixTest

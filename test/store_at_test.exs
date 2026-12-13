@@ -94,6 +94,21 @@ defmodule Bonfire.Files.StoreAtTest do
     refute location(conn) =~ "/files/redir/"
   end
 
+  # a lookup storage's URL is our own `/files/redir` path, so it is never cached by the file's path: the URL cache would otherwise hand it back for the same path once the key is an alias, and the redirect would lead to itself
+  test "once its key is an alias of the instance's storage, its `/files/redir` URL leads to the stored file even if its URL was built (and cached) while it was a lookup",
+       %{media: media, source: source} do
+    # built through the cached path, as a page showing the media does
+    assert Files.full_url(nil, media) =~ "/files/redir/blog/"
+
+    Process.put([:bonfire_files, :redir_storages], %{"blog" => {:alias, "local"}})
+    assert {:ok, stored} = Files.store_at(media, source)
+
+    conn = get(build_conn(), "/files/redir/blog/#{stored.file.id}")
+    assert conn.status == 302
+    assert location(conn) =~ stored.file.id
+    refute location(conn) =~ "/files/redir/"
+  end
+
   # the instance's upload size limit is for what people upload: a file the site already published is stored whatever its size, as only its resized copy is kept
   test "a file over the instance's upload size limit is still stored, while an upload of it is refused",
        %{me: me, media: media, source: source, stored_at: stored_at} do

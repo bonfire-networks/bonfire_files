@@ -15,6 +15,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
   """
   use Bonfire.DataCase, async: false
   @moduletag :live_fasp
+  @moduletag :fasp
   # what a test creates is committed, so the test server (and the provider's fetch through it) sees it
   @moduletag db_sandbox: false
 
@@ -77,7 +78,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
   end
 
   defp registered_peer!(url, ids) do
-    assert {:ok, %Fasp.Peer{state: :registered, role: :client} = peer} =
+    assert {:ok, %{__struct__: Fasp.Peer, state: :registered, role: :client} = peer} =
              Client.add_provider(url, @opts)
 
     Agent.update(ids, &[{peer.local_id, peer.remote_id} | &1])
@@ -86,7 +87,8 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
 
   defp activated_peer!(url, ids) do
     # the one function the dev setup calls too
-    assert {:ok, %Fasp.Peer{state: :registered, capabilities: [%{"id" => "rms"}]} = peer} =
+    assert {:ok,
+            %{__struct__: Fasp.Peer, state: :registered, capabilities: [%{"id" => "rms"}]} = peer} =
              Client.add_provider_with_capability(url, "rms", @opts)
 
     Agent.update(ids, &[{peer.local_id, peer.remote_id} | &1])
@@ -182,7 +184,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
        %{url: url, ids: ids} do
     peer = activated_peer!(url, ids)
 
-    assert {:ok, %Fasp.Peer{local_id: local_id}} =
+    assert {:ok, %{__struct__: Fasp.Peer, local_id: local_id}} =
              Client.add_provider_with_capability(url, "rms", @opts)
 
     assert local_id == peer.local_id
