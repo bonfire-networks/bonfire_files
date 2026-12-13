@@ -21,62 +21,59 @@ defmodule Bonfire.Files.BannerTest do
       assert MediaEdit.image_quality() == 90
     end
 
-    yes? = ~w(true yes 1)
+    # the banner is cropped and resized by an image tool
+    @tag :image_tool
+    test "crops an uploaded banner bigger than the max bounds to a 3:1 ratio" do
+      source = Bonfire.Files.TestImages.solid_png!(2400, 1600, color: {200, 80, 40})
 
-    if System.get_env("CI") not in yes? do
-      test "crops an uploaded banner bigger than the max bounds to a 3:1 ratio" do
-        source =
-          Path.join(System.tmp_dir!(), "banner_big_#{System.unique_integer([:positive])}.png")
+      on_exit(fn -> File.rm(source) end)
 
-        on_exit(fn -> File.rm(source) end)
-        Image.new!(2400, 1600, color: [200, 80, 40]) |> Image.write!(source)
+      assert {:ok, upload} =
+               fake_upload(%{path: source, filename: "banner_big.png"}, BannerUploader)
 
-        assert {:ok, upload} =
-                 fake_upload(%{path: source, filename: "banner_big.png"}, BannerUploader)
+      {w, h} =
+        BannerUploader.remote_url(upload)
+        |> String.trim_leading("/")
+        |> MediaEdit.dimensions()
 
-        {w, h} =
-          BannerUploader.remote_url(upload)
-          |> String.trim_leading("/")
-          |> geometry()
-          |> parse_geometry()
+      # cropped to the hero's 3:1 ratio (regardless of which resize tool ran)...
+      assert_in_delta w / h, 3.0, 0.05
+      # ...and never enlarged past the configured 1500x500 cap
+      assert w <= 1500
+      assert h <= 500
+    end
 
-        # cropped to the hero's 3:1 ratio (regardless of which resize tool ran)...
-        assert_in_delta w / h, 3.0, 0.05
-        # ...and never enlarged past the configured 1500x500 cap
-        assert w <= 1500
-        assert h <= 500
-      end
+    # the stored file is resized by an image tool, and its size read by one
+    @tag :image_tool
+    test "an uploaded banner smaller than the max bounds is not enlarged" do
+      assert {:ok, upload} = fake_upload(image_file(), BannerUploader)
 
-      test "an uploaded banner smaller than the max bounds is not enlarged" do
-        assert {:ok, upload} = fake_upload(image_file(), BannerUploader)
+      {w, h} =
+        BannerUploader.remote_url(upload)
+        |> String.trim_leading("/")
+        |> MediaEdit.dimensions()
 
-        {w, h} =
-          BannerUploader.remote_url(upload)
-          |> String.trim_leading("/")
-          |> geometry()
-          |> parse_geometry()
+      # the 600x800 fixture stays within its own size, and within the cap
+      assert w <= 600
+      assert h <= 800
+      assert w <= 1500
+      assert h <= 500
+    end
 
-        # the 600x800 fixture stays within its own size, and within the cap
-        assert w <= 600
-        assert h <= 800
-        assert w <= 1500
-        assert h <= 500
-      end
+    # the icon is resized by an image tool
+    @tag :image_tool
+    test "avatar/icon size is decoupled from the banner setting" do
+      # raising the banner height must NOT bleed into icon/avatar resizing
+      original = Config.get([Bonfire.Files, :max_sizes, :banner, :height])
+      Config.put([Bonfire.Files, :max_sizes, :banner, :height], 999)
+      on_exit(fn -> Config.put([Bonfire.Files, :max_sizes, :banner, :height], original) end)
 
-      test "avatar/icon size is decoupled from the banner setting" do
-        # raising the banner height must NOT bleed into icon/avatar resizing
-        original = Config.get([Bonfire.Files, :max_sizes, :banner, :height])
-        Config.put([Bonfire.Files, :max_sizes, :banner, :height], 999)
-        on_exit(fn -> Config.put([Bonfire.Files, :max_sizes, :banner, :height], original) end)
+      assert {:ok, upload} = fake_upload(icon_file(), IconUploader)
 
-        assert {:ok, upload} = fake_upload(icon_file(), IconUploader)
-
-        assert {142, 142} ==
-                 IconUploader.remote_url(upload)
-                 |> String.trim_leading("/")
-                 |> geometry()
-                 |> parse_geometry()
-      end
+      assert {142, 142} ==
+               IconUploader.remote_url(upload)
+               |> String.trim_leading("/")
+               |> MediaEdit.dimensions()
     end
   end
 
@@ -107,10 +104,5 @@ defmodule Bonfire.Files.BannerTest do
       assert is_binary(color)
       assert color =~ ~r/^#[0-9A-F]{6}$/i
     end
-  end
-
-  defp parse_geometry(geometry) do
-    [w, h] = geometry |> String.split("x") |> Enum.map(&String.to_integer/1)
-    {w, h}
   end
 end

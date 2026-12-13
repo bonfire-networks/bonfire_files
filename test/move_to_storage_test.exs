@@ -53,10 +53,11 @@ defmodule Bonfire.Files.MoveToStorageTest do
     assert Files.remote_url(moved) =~ "move_test_storage"
   end
 
+  # the `max` file and the added definition's file are made by an image tool
+  @tag :image_tool
   test "an image with a max file and an added definition: every file is copied, each version's URL is the destination's, and no cached URL stays",
        %{me: me} do
-    path = Path.join(System.tmp_dir!(), "move_#{System.unique_integer([:positive])}.png")
-    Image.new!(800, 2000, color: [10, 120, 200]) |> Image.write!(path)
+    path = Bonfire.Files.TestImages.solid_png!(800, 2000, color: {10, 120, 200})
     on_exit(fn -> File.rm(path) end)
 
     {:ok, media} =
@@ -90,8 +91,12 @@ defmodule Bonfire.Files.MoveToStorageTest do
     {:ok, media} = Files.upload(DocumentUploader, me, pdf_file(), %{}, update_existing: :force)
     ids = file_ids(media)
 
-    # the thumbnail needs the image tools, which the CI runner doesn't have
-    if !System.get_env("CI"), do: assert(length(ids) == 2)
+    # the thumbnail is made by `pdftocairo` or `vips`, so it exists only where one of them is installed
+    if Enum.any?(
+         ["pdftocairo", "vips"],
+         &Bonfire.Files.MediaEdit.choose_executable(:thumbnail_pdf, &1)
+       ),
+       do: assert(length(ids) == 2)
 
     assert {:ok, moved} = Files.move_to_storage(media, MoveTestStorage)
 

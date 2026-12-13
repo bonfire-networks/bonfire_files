@@ -112,8 +112,14 @@ defmodule Bonfire.Files.StoreAtTest do
   # the instance's upload size limit is for what people upload: a file the site already published is stored whatever its size, as only its resized copy is kept
   test "a file over the instance's upload size limit is still stored, while an upload of it is refused",
        %{me: me, media: media, source: source, stored_at: stored_at} do
-    Process.put([:bonfire_files, :max_user_images_file_size], 0.0001)
-    on_exit(fn -> Process.delete([:bonfire_files, :max_user_images_file_size]) end)
+    # a ratio of 1 makes the upload limit the serving size
+    Process.put([:bonfire_files, :max_image_serving_size], 0.0001)
+    Process.put([:bonfire_files, :image_upload_ratio], 1)
+
+    on_exit(fn ->
+      Process.delete([:bonfire_files, :max_image_serving_size])
+      Process.delete([:bonfire_files, :image_upload_ratio])
+    end)
 
     upload_copy = Path.join(System.tmp_dir!(), "#{System.unique_integer([:positive])}-big.png")
     File.cp!(source, upload_copy)

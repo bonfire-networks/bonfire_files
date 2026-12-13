@@ -19,7 +19,13 @@ defmodule Bonfire.Files.BannerUploader do
 
   # an animated PNG is not cropped or resized (it would lose its frames): stored as it is, or refused when bigger than the banner
   def transform(:default, {%{file_name: filename, path: path}, scope}) do
-    Bonfire.Files.MediaEdit.apng_transform(path, max_width(scope), max_height(scope)) ||
+    Bonfire.Files.MediaEdit.apng_transform(path, max_width(scope), max_height(scope), scope) ||
+      Bonfire.Files.ServingSize.keep(
+        filename,
+        path,
+        {:crop, max_width(scope), max_height(scope)},
+        scope
+      ) ||
       Bonfire.Files.MediaEdit.banner(filename, max_width(scope), max_height(scope), scope) ||
       :noaction
   end
@@ -32,7 +38,8 @@ defmodule Bonfire.Files.BannerUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
-          name: l("Maximum width of banner images (pixels)"),
+          name: l("Maximum width of banner images"),
+          unit: l("pixels"),
           description: l("Set a maximum width for automatically resizing banner images."),
           scopes: [:instance],
           access: [read: :edit],
@@ -48,7 +55,8 @@ defmodule Bonfire.Files.BannerUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
-          name: l("Maximum height of banner images (pixels)"),
+          name: l("Maximum height of banner images"),
+          unit: l("pixels"),
           description: l("Set a maximum height for automatically resizing banner images."),
           scopes: [:instance],
           access: [read: :edit],
@@ -77,10 +85,5 @@ defmodule Bonfire.Files.BannerUploader do
   end
 
   @impl true
-  def max_file_size do
-    Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
-      5
-    )
-  end
+  def max_file_size, do: Bonfire.Files.ServingSize.max_upload_size()
 end

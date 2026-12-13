@@ -63,10 +63,10 @@ defmodule Bonfire.Files.MaxVersion do
     Config.declare_and_get(
       [
         category: :upload_limits,
-        name: l("Maximum ratio of the sides of an image"),
+        name: l("How long and thin an image can be"),
         description:
           l(
-            "An image whose long side is more than this many times its short side is cropped to this ratio."
+            "An image whose long side is more than this many times its short side is cropped. For example, with a ratio of 6 here, a 1000 x 6000 image would be kept whole, but a longer one of 1000 x 8000 would be cut to 1000 x 6000."
           ),
         scopes: [:instance],
         access: [read: :edit],
@@ -101,7 +101,9 @@ defmodule Bonfire.Files.MaxVersion do
     {max(round(width * scale), 1), max(round(height * scale), 1)}
   end
 
-  @doc "Adds the `max` version to the `versions` made for the upload of `file`, when it has one. A `max` that could not be made is left out (the upload is not refused for it), and one identical to the default file is not stored twice: it points at it."
+  @doc "Adds the `max` version to the `versions` made for the upload of `file`, when it has one. A `max` that could not be made is left out (the upload is not refused for it), and one identical to the default file is not stored twice: it points at it.
+
+  Limit: the sizes are read with `MediaEdit.dimensions/1` (the `Image` library, `vipsheader` or `identify`). When none of them can read the upload, nothing could crop or resize it either, so `max` is the default file at its original size (as for a GIF or an SVG): the ratio limit and the shrink to the largest box do not apply. Install one of those tools to get a `max` of its own."
   def add(definition, %Versions{files: files} = versions, file, scope) do
     media_type = get_in(scope || %{}, [Access.key(:file_info), Access.key(:media_type)])
 
@@ -114,6 +116,10 @@ defmodule Bonfire.Files.MaxVersion do
         versions
 
       media_type in @as_default ->
+        put_max(versions, same_as_default(files[:default]))
+
+      # no tool reads the size (see `MediaEdit.dimensions/1`), so none could resize or crop either: a re-encoded copy would only be the default stored twice
+      unknown_size?(file) and match?(%{path: _}, files[:default]) ->
         put_max(versions, same_as_default(files[:default]))
 
       true ->
@@ -193,6 +199,9 @@ defmodule Bonfire.Files.MaxVersion do
 
   defp same_as_default(%{path: path, filename: filename}),
     do: %{same_as: :default, path: path, filename: filename}
+
+  defp unknown_size?(%{path: path}), do: is_nil(MediaEdit.dimensions(path))
+  defp unknown_size?(_), do: false
 
   defp same_dimensions?(a, b) do
     case MediaEdit.dimensions(a) do

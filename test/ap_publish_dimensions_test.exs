@@ -17,15 +17,10 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
 
   @cutoffs Bonfire.Common.Settings.IdCutoffs
 
-  # the image tools (vips or ImageMagick) are not on the CI runner, as `images_test.exs` notes
-  yes? = ~w(true yes 1)
-  @tools System.get_env("CI") not in yes?
-
   # the media as the DB holds it (string keys in its metadata)
   defp uploaded(definition, width, height) do
-    path = Path.join(System.tmp_dir!(), "wh_#{System.unique_integer([:positive])}.png")
+    path = Bonfire.Files.TestImages.solid_png!(width, height, color: {200, 80, 40})
     on_exit(fn -> File.rm(path) end)
-    Image.new!(width, height, color: [200, 80, 40]) |> Image.write!(path)
 
     assert {:ok, media} = fake_upload(%{path: path, filename: "wh.png"}, definition)
     assert {:ok, media} = Media.one(id: media.id)
@@ -55,88 +50,92 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
     end)
   end
 
-  if @tools do
-    describe "recorded on upload" do
-      test "a post image that was resized stores and sends the size it was stored at" do
-        media = uploaded(ImageUploader, 1200, 1600)
-        {width, height} = stored_size(media)
+  describe "recorded on upload" do
+    # the upload is resized by an image tool, and its stored size read by one
+    @describetag :image_tool
+    test "a post image that was resized stores and sends the size it was stored at" do
+      media = uploaded(ImageUploader, 1200, 1600)
+      {width, height} = stored_size(media)
 
-        # control: the upload was resized, so the stored size is not the one uploaded
-        assert {width, height} != {1200, 1600}
+      # control: the upload was resized, so the stored size is not the one uploaded
+      assert {width, height} != {1200, 1600}
 
-        assert %{"width" => ^width, "height" => ^height} = Media.metadata(media)
-        assert {^width, ^height} = sent(media)
-      end
-
-      test "an icon resized to the preset stores none, and sends the preset" do
-        media = uploaded(IconUploader, 400, 300)
-
-        assert {142, 142} = stored_size(media)
-        refute Map.has_key?(file_metadata(media), "width")
-        refute Map.has_key?(file_metadata(media), "height")
-        assert {142, 142} = sent(media)
-      end
-
-      test "an icon smaller than the preset stores and sends its own size" do
-        media = uploaded(IconUploader, 100, 100)
-
-        assert {100, 100} = stored_size(media)
-        assert %{"width" => 100, "height" => 100} = file_metadata(media)
-        assert {100, 100} = sent(media)
-      end
-
-      test "a banner resized to the preset stores none, and sends the preset" do
-        media = uploaded(BannerUploader, 2400, 1600)
-
-        assert {1500, 500} = stored_size(media)
-        refute Map.has_key?(file_metadata(media), "width")
-        assert {1500, 500} = sent(media)
-      end
-
-      test "a banner smaller than the preset stores and sends its own size" do
-        media = uploaded(BannerUploader, 900, 300)
-
-        assert {900, 300} = stored_size(media)
-        assert %{"width" => 900, "height" => 300} = file_metadata(media)
-        assert {900, 300} = sent(media)
-      end
+      assert %{"width" => ^width, "height" => ^height} = Media.metadata(media)
+      assert {^width, ^height} = sent(media)
     end
 
-    describe "the API metadata" do
-      test "returns what is sent, the preset included" do
-        for {definition, width, height} <- [
-              {ImageUploader, 1200, 1600},
-              {IconUploader, 400, 300},
-              {IconUploader, 100, 100},
-              {BannerUploader, 2400, 1600}
-            ] do
-          media = uploaded(definition, width, height)
+    test "an icon resized to the preset stores none, and sends the preset" do
+      media = uploaded(IconUploader, 400, 300)
 
-          assert {w, h} = sent(media)
-          assert %{"width" => ^w, "height" => ^h} = Media.metadata(media)
-        end
-      end
+      assert {142, 142} = stored_size(media)
+      refute Map.has_key?(file_metadata(media), "width")
+      refute Map.has_key?(file_metadata(media), "height")
+      assert {142, 142} = sent(media)
     end
 
-    describe "media from before the cutoff recorded for the stored size" do
-      test "send none, even the stored ones" do
-        media = uploaded(ImageUploader, 1200, 1600)
-        icon = uploaded(IconUploader, 400, 300)
-        assert {_, _} = sent(media)
+    test "an icon smaller than the preset stores and sends its own size" do
+      media = uploaded(IconUploader, 100, 100)
 
-        with_cutoff(media_stored_size_since: String.duplicate("Z", 26))
+      assert {100, 100} = stored_size(media)
+      assert %{"width" => 100, "height" => 100} = file_metadata(media)
+      assert {100, 100} = sent(media)
+    end
 
-        assert {nil, nil} = sent(media)
-        assert {nil, nil} = sent(icon)
+    test "a banner resized to the preset stores none, and sends the preset" do
+      media = uploaded(BannerUploader, 2400, 1600)
+
+      assert {1500, 500} = stored_size(media)
+      refute Map.has_key?(file_metadata(media), "width")
+      assert {1500, 500} = sent(media)
+    end
+
+    test "a banner smaller than the preset stores and sends its own size" do
+      media = uploaded(BannerUploader, 900, 300)
+
+      assert {900, 300} = stored_size(media)
+      assert %{"width" => 900, "height" => 300} = file_metadata(media)
+      assert {900, 300} = sent(media)
+    end
+  end
+
+  describe "the API metadata" do
+    # the upload is resized by an image tool, and its stored size read by one
+    @describetag :image_tool
+    test "returns what is sent, the preset included" do
+      for {definition, width, height} <- [
+            {ImageUploader, 1200, 1600},
+            {IconUploader, 400, 300},
+            {IconUploader, 100, 100},
+            {BannerUploader, 2400, 1600}
+          ] do
+        media = uploaded(definition, width, height)
+
+        assert {w, h} = sent(media)
+        assert %{"width" => ^w, "height" => ^h} = Media.metadata(media)
       end
+    end
+  end
 
-      test "an instance with no cutoff recorded yet sends none" do
-        media = uploaded(ImageUploader, 1200, 1600)
+  describe "media from before the cutoff recorded for the stored size" do
+    # the upload is resized by an image tool, and its stored size read by one
+    @describetag :image_tool
+    test "send none, even the stored ones" do
+      media = uploaded(ImageUploader, 1200, 1600)
+      icon = uploaded(IconUploader, 400, 300)
+      assert {_, _} = sent(media)
 
-        with_cutoff([])
+      with_cutoff(media_stored_size_since: String.duplicate("Z", 26))
 
-        assert {nil, nil} = sent(media)
-      end
+      assert {nil, nil} = sent(media)
+      assert {nil, nil} = sent(icon)
+    end
+
+    test "an instance with no cutoff recorded yet sends none" do
+      media = uploaded(ImageUploader, 1200, 1600)
+
+      with_cutoff([])
+
+      assert {nil, nil} = sent(media)
     end
   end
 
@@ -195,16 +194,15 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
   end
 
   describe "the list of stored versions of a row" do
-    # its fixture images are built with the Image library
-    @describetag :image_lib
+    # the versions are made by an image tool, and their sizes read by one
+    @describetag :image_tool
     alias Bonfire.Files.TestSizesUploader
 
     test "gives each stored size, the largest first, with the url and size of its file" do
       creator = fake_user!()
       on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
 
-      path = Path.join(System.tmp_dir!(), "sizes_#{System.unique_integer([:positive])}.png")
-      Image.new!(1000, 900, color: [10, 120, 200]) |> Image.write!(path)
+      path = Bonfire.Files.TestImages.solid_png!(1000, 900, color: {10, 120, 200})
       on_exit(fn -> File.rm(path) end)
 
       assert {:ok, media} =
@@ -234,8 +232,7 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       me = fake_user!()
       on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
 
-      bytes =
-        Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+      bytes = Bonfire.Files.TestImages.solid_png(1600, 1000, color: {10, 120, 200})
 
       uri = RemoteTestServers.static_server(:q112, "image/png", bytes) |> URI.to_string()
       upload_as = &Files.upload(&1, me, uri, %{}, skip_fetching_remote: false)
@@ -264,8 +261,7 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       me = fake_user!()
       on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
 
-      bytes =
-        Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+      bytes = Bonfire.Files.TestImages.solid_png(1600, 1000, color: {10, 120, 200})
 
       uri = RemoteTestServers.static_server(:q383, "image/png", bytes) |> URI.to_string()
       upload_as = &Files.upload(&1, me, uri, %{}, skip_fetching_remote: false)

@@ -6,6 +6,9 @@ defmodule Bonfire.Files.Web.UploadBannerLive do
   prop boundary_verb, :atom, default: :edit
   prop set_field, :any, default: nil
   prop set_fn, :any, default: nil
+
+  # options passed to the upload, as a map (a keyword list does not go through the props of a Surface component), eg. `%{metadata_check: :location}` (see `Bonfire.Files.ServingSize.keep/4`); none are set by default
+  prop upload_opts, :any, default: %{}
   prop accept, :any, default: nil
   # prop uploads, :any, default: nil
 

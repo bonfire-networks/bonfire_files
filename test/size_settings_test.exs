@@ -65,8 +65,9 @@ defmodule Bonfire.Files.SizeSettingsTest do
       assert is_binary(ConfigSettingsRegistry.category(:upload_limits)[:name])
       assert is_binary(ConfigSettingsRegistry.category(:image_sizes)[:name])
 
+      # the image upload limit is the serving size times a ratio, in the same category (the old limit setting is no longer declared)
       assert ConfigSettingsRegistry.declaration(
-               Config.keys_tree([:bonfire_files, :max_user_images_file_size])
+               Config.keys_tree([:bonfire_files, :max_image_serving_size])
              )[:category] == :upload_limits
     end
 
@@ -118,8 +119,6 @@ defmodule Bonfire.Files.SizeSettingsTest do
   @env_keys [
     {[:bonfire_files, :max_upload_size], "UPLOAD_LIMIT", &DocumentUploader.max_file_size/0, 20,
      1_000_000},
-    {[:bonfire_files, :max_user_images_file_size], "UPLOAD_LIMIT_IMAGES",
-     &ImageUploader.max_file_size/0, 5, 1_000_000},
     {[:bonfire_files, :max_user_video_file_size], "UPLOAD_LIMIT_VIDEOS",
      &VideoUploader.max_file_size/0, 20, 1_000_000},
     {[ImageUploader, :max_width], "IMAGE_MAX_W", &ImageUploader.max_width/0, 700, 1},
@@ -145,6 +144,235 @@ defmodule Bonfire.Files.SizeSettingsTest do
     end)
 
     if value, do: System.put_env(var, value), else: System.delete_env(var)
+  end
+
+  describe "the image upload limit from the serving size" do
+    @serving [:bonfire_files, :max_image_serving_size]
+    @ratio [:bonfire_files, :image_upload_ratio]
+    @keep_except_location [:bonfire_files, :keep_image_metadata_except_location]
+    @strip_author [:bonfire_files, :strip_author_metadata]
+    @old [:bonfire_files, :max_user_images_file_size]
+    @image_readers [
+      &ImageUploader.max_file_size/0,
+      &BannerUploader.max_file_size/0,
+      &IconUploader.max_file_size/0,
+      &InstanceIconUploader.max_file_size/0
+    ]
+
+    setup do
+      keys = [@serving, @ratio, @keep_except_location, @strip_author, @old]
+      originals = for k <- keys, do: {k, Config.get(k)}
+
+      on_exit(fn ->
+        for {k, original} <- originals do
+          unset(k)
+          if not is_nil(original), do: Config.put(k, original)
+        end
+      end)
+
+      for k <- keys, do: unset(k)
+      with_env("UPLOAD_LIMIT_IMAGES", nil)
+      with_env("STRIP_IMAGE_AUTHOR_METADATA", nil)
+      :ok
+    end
+
+    test "the serving size, the ratio, the metadata toggle and the author toggle are declared as instance settings of the upload limits" do
+      for {keys, type} <- [
+            {@serving, :float},
+            {@ratio, :integer},
+            {@keep_except_location, :boolean},
+            {@strip_author, :boolean}
+          ] do
+        declaration = ConfigSettingsRegistry.declaration(Config.keys_tree(keys))
+
+        assert [_ | _] = declaration, "#{inspect(keys)} is not declared"
+        assert declaration[:category] == :upload_limits
+        assert declaration[:scopes] == [:instance]
+        assert declaration[:type] == type
+        assert is_binary(declaration[:name]) and declaration[:name] != ""
+      end
+    end
+
+    test "the two metadata toggles are shown as radios, with a label for each choice" do
+      for keys <- [@keep_except_location, @strip_author] do
+        declaration = ConfigSettingsRegistry.declaration(Config.keys_tree(keys))
+
+        assert declaration[:widget] == :radios, "#{inspect(keys)} is not radios"
+
+        for value <- [false, true] do
+          label = declaration[:labels][value]
+          assert is_binary(label) and label != "", "#{inspect(keys)} has no label for #{value}"
+        end
+      end
+    end
+
+    test "the file sizes in MB have the unit `MB`, which is not in their names" do
+      for keys <- [
+            @serving,
+            [:bonfire_files, :max_upload_size],
+            [:bonfire_files, :max_user_video_file_size]
+          ] do
+        declaration = ConfigSettingsRegistry.declaration(Config.keys_tree(keys))
+
+        assert declaration[:unit] == "MB", "#{inspect(keys)} has no unit"
+        refute declaration[:name] =~ "MB", "#{inspect(keys)} has the unit in its name"
+      end
+    end
+
+    test "the image sizes have the unit `pixels`, and the pixel cap `megapixels`, which are not in their names" do
+      for {keys, _value, _reader, _expected} <- @keys,
+          keys not in [
+            [:bonfire_files, :max_upload_size],
+            [:bonfire_files, :max_user_video_file_size]
+          ] do
+        unit =
+          if keys == [:bonfire_files, :max_image_megapixels], do: "megapixels", else: "pixels"
+
+        declaration = ConfigSettingsRegistry.declaration(Config.keys_tree(keys))
+
+        assert declaration[:unit] == unit, "#{inspect(keys)} has no unit #{unit}"
+        refute declaration[:name] =~ "pixels", "#{inspect(keys)} has the unit in its name"
+      end
+    end
+
+    test "the page shows the defaults of the serving size (0.5), the ratio (20) and the two toggles (off)" do
+      defaults =
+        for {keys, declaration, _access} <-
+              ConfigSettingsRegistry.in_category(:upload_limits, :instance,
+                skip_boundary_check: true
+              ),
+            into: %{},
+            do: {keys, declaration[:default]}
+
+      assert defaults[@serving] == 0.5
+      assert defaults[@ratio] == 20
+      assert defaults[@keep_except_location] == false
+      assert defaults[@strip_author] == false
+    end
+
+    test "with nothing set, any metadata left means a re-encode, and the author tags are kept" do
+      assert Bonfire.Files.ServingSize.metadata_check() == :any
+      assert Bonfire.Files.MediaEdit.strip_author_metadata?() == false
+    end
+
+    test "stored at instance scope, the four settings are what the definitions use" do
+      for {keys, value} <- [
+            {@serving, 2.0},
+            {@ratio, 3},
+            {@keep_except_location, true},
+            {@strip_author, true}
+          ] do
+        assert {:ok, _} = Settings.put(keys, value, scope: :instance, skip_boundary_check: true)
+        assert Config.get(keys) == value
+      end
+
+      for reader <- @image_readers, do: assert(reader.() == 6_000_000)
+      assert Bonfire.Files.ServingSize.upload_ratio() == 3
+      assert Bonfire.Files.ServingSize.metadata_check() == :location
+      assert Bonfire.Files.MediaEdit.strip_author_metadata?() == true
+    end
+
+    test "STRIP_IMAGE_AUTHOR_METADATA turns the author toggle on when nothing is saved, and a saved value wins" do
+      on_exit(fn -> unset(@strip_author) end)
+
+      System.put_env("STRIP_IMAGE_AUTHOR_METADATA", "1")
+      boot(@strip_author)
+      assert Bonfire.Files.MediaEdit.strip_author_metadata?() == true
+
+      System.put_env("STRIP_IMAGE_AUTHOR_METADATA", "0")
+      boot(@strip_author)
+      assert Bonfire.Files.MediaEdit.strip_author_metadata?() == false
+
+      System.put_env("STRIP_IMAGE_AUTHOR_METADATA", "1")
+
+      assert {:ok, _} =
+               Settings.put(@strip_author, false, scope: :instance, skip_boundary_check: true)
+
+      assert Bonfire.Files.MediaEdit.strip_author_metadata?() == false
+    end
+
+    test "a serving size or a ratio below the minimum is refused" do
+      for {keys, value} <- [{@serving, 0.0}, {@ratio, 0}] do
+        assert {:error, _} =
+                 Settings.put(keys, value, scope: :instance, skip_boundary_check: true),
+               "#{inspect(keys)} took #{inspect(value)}"
+      end
+    end
+
+    test "the old limit is no longer a setting of the page: it is not declared" do
+      assert nil == ConfigSettingsRegistry.declaration(Config.keys_tree(@old))
+    end
+
+    test "nothing set: 10 MB, for every image definition (serving size 0.5 MB times ratio 20)" do
+      for reader <- @image_readers, do: assert(reader.() == 10_000_000)
+    end
+
+    test "serving size 2 and ratio 3: 6 MB" do
+      Config.put(@serving, 2)
+      Config.put(@ratio, 3)
+
+      for reader <- @image_readers, do: assert(reader.() == 6_000_000)
+    end
+
+    test "only the ratio set: the default serving size times it" do
+      Config.put(@ratio, 4)
+
+      for reader <- @image_readers, do: assert(reader.() == 2_000_000)
+    end
+
+    test "a value stored under the old key is not read: the default 10 MB" do
+      Config.put(@old, 8)
+
+      for reader <- @image_readers, do: assert(reader.() == 10_000_000)
+    end
+
+    test "the env var UPLOAD_LIMIT_IMAGES sets the limit when no serving size is set, and the serving size is the limit over the ratio" do
+      with_env("UPLOAD_LIMIT_IMAGES", "8")
+      # as at boot: the old key is not declared, so nothing loads the variable into Config
+      LoadInstanceConfig.load_config()
+
+      for reader <- @image_readers, do: assert(reader.() == 8_000_000)
+      assert Bonfire.Files.ServingSize.serving_size() == 400_000
+
+      Config.put(@ratio, 4)
+
+      for reader <- @image_readers, do: assert(reader.() == 8_000_000)
+      assert Bonfire.Files.ServingSize.serving_size() == 2_000_000
+    end
+
+    test "a bad env var (not a number, or zero) gives the default" do
+      for bad <- ["lots", "0", ""] do
+        with_env("UPLOAD_LIMIT_IMAGES", bad)
+        for reader <- @image_readers, do: assert(reader.() == 10_000_000)
+      end
+    end
+
+    test "a serving size set wins over the env var: serving size times ratio" do
+      with_env("UPLOAD_LIMIT_IMAGES", "8")
+      Config.put(@serving, 2)
+
+      for reader <- @image_readers, do: assert(reader.() == 40_000_000)
+
+      Config.put(@ratio, 3)
+
+      for reader <- @image_readers, do: assert(reader.() == 6_000_000)
+    end
+
+    # a custom emoji is small, and the favicon and the auth background are shown at their stored size: they have their own limits, which the old key no longer sets
+    @own_limits [
+      {&Bonfire.Files.EmojiUploader.max_file_size/0, 200_000},
+      {&Bonfire.Files.FaviconStore.max_file_size/0, 500_000},
+      {&Bonfire.UI.Me.AuthBackgroundUploader.max_file_size/0, 500_000}
+    ]
+
+    test "Emoji (0.2 MB), the favicon (0.5 MB) and the auth background (0.5 MB) have their own limits" do
+      for {reader, bytes} <- @own_limits, do: assert(reader.() == bytes)
+    end
+
+    test "those limits ignore the old key, even when it is stored" do
+      Config.put(@old, 8)
+      for {reader, bytes} <- @own_limits, do: assert(reader.() == bytes)
+    end
   end
 
   describe "the env var as the default" do
@@ -187,30 +415,10 @@ defmodule Bonfire.Files.SizeSettingsTest do
       end
     end
 
-    # the key is declared where `ImageUploader` reads it; these only read what is in Config
-    for reader <- [
-          &BannerUploader.max_file_size/0,
-          &IconUploader.max_file_size/0,
-          &InstanceIconUploader.max_file_size/0,
-          &EmojiUploader.max_file_size/0,
-          &Bonfire.Files.FaviconStore.max_file_size/0
-        ] do
-      test "#{inspect(reader)} reads the image limit from Config, not from the variable" do
-        reader = unquote(reader)
-        keys = [:bonfire_files, :max_user_images_file_size]
-
-        unset(keys)
-        on_exit(fn -> unset(keys) end)
-        with_env("UPLOAD_LIMIT_IMAGES", nil)
-        before = reader.()
-
-        System.put_env("UPLOAD_LIMIT_IMAGES", "13")
-        assert reader.() == before
-
-        # after boot it is in Config
-        LoadInstanceConfig.load_config()
-        assert reader.() != before
-      end
+    test "UPLOAD_LIMIT_IMAGES does not change the limits of Emoji, the favicon or the auth background" do
+      with_env("UPLOAD_LIMIT_IMAGES", "13")
+      LoadInstanceConfig.load_config()
+      for {reader, bytes} <- @own_limits, do: assert(reader.() == bytes)
     end
 
     test "UPLOAD_LIMIT_IMAGE_MEGAPIXELS caps the pixels an image may declare" do

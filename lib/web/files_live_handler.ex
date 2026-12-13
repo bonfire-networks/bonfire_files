@@ -38,10 +38,15 @@ defmodule Bonfire.Files.LiveHandler do
         # debug(metadata, "icon consume_uploaded_entry meta")
         # `consume_uploaded_entry/3` requires an `{:ok, _} | {:postpone, _}` return, so wrap the result (success *or* failure) and unwrap it below, otherwise a failed upload trips LiveView's contract warning instead of reaching our error handling
         {:ok,
-         mod.upload(user, path, %{
-           client_name: entry.client_name,
-           metadata: metadata[entry.ref]
-         })}
+         mod.upload(
+           user,
+           path,
+           %{
+             client_name: entry.client_name,
+             metadata: metadata[entry.ref]
+           },
+           e(assigns(socket), :upload_opts, nil) || []
+         )}
 
         # |> debug("uploaded")
       end)

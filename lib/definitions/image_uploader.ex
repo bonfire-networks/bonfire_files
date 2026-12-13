@@ -34,20 +34,22 @@ defmodule Bonfire.Files.ImageUploader do
     :noaction
   end
 
-  # a GIF is not resized (it would lose its frames), only stripped of its metadata where `gifsicle` is available
-  # an animated PNG is not resized either: stored as it is, or refused when bigger than the box
+  # an animated PNG is not resized (it would lose its frames): stripped of its metadata chunks and stored, or refused when bigger than the box
+  # a small image is kept, stripped of its metadata without being re-encoded (see `Bonfire.Files.ServingSize.keep/4`), a GIF too
+  # a bigger GIF is not resized either, only stripped of its metadata where `gifsicle` is available
   def transform(:default, {%{file_name: filename, path: path}, scope}) do
-    if Bonfire.Files.MediaEdit.image_ext(filename, scope) == "gif" do
-      Bonfire.Files.MediaEdit.strip_metadata(filename, scope)
-    else
-      Bonfire.Files.MediaEdit.apng_transform(path, max_width(), max_height()) ||
+    Bonfire.Files.MediaEdit.apng_transform(path, max_width(), max_height(), scope) ||
+      Bonfire.Files.ServingSize.keep(filename, path, {:fit, max_width(), max_height()}, scope) ||
+      if Bonfire.Files.MediaEdit.image_ext(filename, scope) == "gif" do
+        Bonfire.Files.MediaEdit.strip_metadata(filename, scope)
+      else
         Bonfire.Files.MediaEdit.image(
           filename,
           max_width(),
           max_height(),
           scope
         )
-    end ||
+      end ||
       :noaction
   end
 
@@ -55,7 +57,8 @@ defmodule Bonfire.Files.ImageUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
-        name: l("Maximum width of images in posts (pixels)"),
+        name: l("Maximum width of images in posts"),
+        unit: l("pixels"),
         description: l("An image bigger than this is automatically resized to fit."),
         scopes: [:instance],
         access: [read: :edit],
@@ -72,7 +75,8 @@ defmodule Bonfire.Files.ImageUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
-        name: l("Maximum height of images in posts (pixels)"),
+        name: l("Maximum height of images in posts"),
+        unit: l("pixels"),
         description: l("An image bigger than this is automatically resized to fit."),
         scopes: [:instance],
         access: [read: :edit],
@@ -112,26 +116,5 @@ defmodule Bonfire.Files.ImageUploader do
   end
 
   @impl true
-  def max_file_size do
-    Files.normalise_size(
-      Config.declare_and_get(
-        [
-          category: :upload_limits,
-          name: l("Maximum file size of uploads like avatars or banners (MB)"),
-          description:
-            l(
-              "Note that they will be automatically resized on the server, so a higher limit here may be reasonable."
-            ),
-          scopes: [:instance],
-          access: [read: :edit],
-          type: :integer,
-          min: 1
-        ],
-        [:bonfire_files, :max_user_images_file_size],
-        5,
-        default_from_env: "UPLOAD_LIMIT_IMAGES"
-      ),
-      5
-    )
-  end
+  def max_file_size, do: Bonfire.Files.ServingSize.max_upload_size()
 end

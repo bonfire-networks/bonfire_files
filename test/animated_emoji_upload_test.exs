@@ -24,6 +24,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     {"Image library",
      [{"vipsthumbnail", false}, {"convert", false}, {Image, true}] ++ @no_strippers}
   ]
+  # the tests of a branch that need the `Image` library itself (it is the branch's tool); the others only need an image tool
+  @branch_tags %{"Image library" => :image_lib}
   # the `Image` library stays, as it also reads the size that decides whether an emoji needs resizing
   @no_resizers [{"vipsthumbnail", false}, {"convert", false}]
 
@@ -31,6 +33,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     for {branch, tools} <- @tool_branches do
       # animated: frames kept, no GPS
       for {fixture, ext} <- [{"gps_anim.gif", ".gif"}, {"gps_anim.webp", ".webp"}] do
+        # the branch's tool does the resizing; only the "Image library" branch depends on the library
+        @tag Map.get(@branch_tags, branch, :image_tool)
         test "keeps the frames and no GPS of a too big emoji with #{branch}: #{fixture}" do
           use_tools(unquote(Macro.escape(tools)))
           Process.put([:bonfire_files, EmojiUploader, :max_size], @emoji_size)
@@ -47,6 +51,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
       # emoji are small, whatever the format
       for fixture <- ["gps.jpg", "gps.png", "gps_anim.gif", "gps_anim.webp"] do
+        # the branch's tool does the resizing; only the "Image library" branch depends on the library
+        @tag Map.get(@branch_tags, branch, :image_tool)
         test "shrinks an emoji and keeps no GPS with #{branch}: #{fixture}" do
           use_tools(unquote(Macro.escape(tools)))
           Process.put([:bonfire_files, EmojiUploader, :max_size], @emoji_size)
@@ -63,6 +69,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
       # the type comes from the bytes: a JPEG with another name is still resized and stripped, and stored under the extension of its type
       for client_name <- ["photo.jpe", "photo.jfif", "photo"] do
+        # the branch's tool does the resizing; only the "Image library" branch depends on the library
+        @tag Map.get(@branch_tags, branch, :image_tool)
         test "a JPEG named #{inspect(client_name)} is stripped with #{branch}" do
           use_tools(unquote(Macro.escape(tools)))
           creator = fake_user!()
@@ -85,6 +93,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
       end
 
       # control: a static JPEG through ImageUploader behaves as before (resized to the box, stripped)
+      # the branch's tool does the resizing; only the "Image library" branch depends on the library
+      @tag Map.get(@branch_tags, branch, :image_tool)
       test "static JPEG via ImageUploader is unchanged with #{branch}" do
         use_tools(unquote(Macro.escape(tools)))
         creator = fake_user!()
@@ -102,6 +112,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
     # small enough: stripped without re-encoding, so the stored bytes are what `webpmux` gives
     if System.find_executable("webpmux") do
+      # the size that decides whether the emoji fits is read by an image tool (`webpmux` does the stripping)
+      @tag :image_tool
       test "an animated WebP emoji that fits is stripped with webpmux, frames kept" do
         use_tools([{"webpmux", true}] ++ @no_resizers)
         creator = fake_user!()
@@ -123,6 +135,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
     # skipped where `gifsicle` isn't installed
     if System.find_executable("gifsicle") do
       for uploader <- [ImageUploader, EmojiUploader] do
+        # the loop count of the result is read with the `Image` library (`loop/1`), which no tool here replaces
+        @tag :image_lib
         test "an animated GIF that fits is stripped with gifsicle, frames and loop kept: #{inspect(uploader)}" do
           use_tools([{"gifsicle", true}] ++ @no_resizers)
           creator = fake_user!()
@@ -170,7 +184,6 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
     # no stripper (and a resizer that must not be used for these): the file would be stored as it is, with its location, so it is refused
     for {fixture, uploader} <- [
-          {"gps_anim.gif", ImageUploader},
           {"gps_anim.gif", EmojiUploader},
           {"gps_anim.webp", EmojiUploader},
           {"gps.jpg", EmojiUploader},
@@ -191,6 +204,20 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
         assert stored_files(creator) == []
       end
+    end
+
+    # the post image keeps a small original and strips it with exiftool, which writes a GIF too (the emoji definition has no such step)
+    test "gps_anim.gif via Bonfire.Files.ImageUploader is stripped by exiftool when gifsicle and webpmux are absent" do
+      use_tools(@no_strippers ++ [{"vipsthumbnail", true}])
+      creator = fake_user!()
+      path = Path.join(@fixtures, "gps_anim.gif")
+
+      assert {:ok, _} =
+               Files.upload(ImageUploader, creator, %{path: path, filename: "gps_anim.gif"})
+
+      stored = stored_files(creator)
+      assert stored != []
+      assert for(f <- stored, leak = gps_leak(f), do: {f, leak}) == []
     end
 
     # where the sanitiser isn't compiled in (the case in test unless its dep includes `:test`), SVG isn't an accepted type, so it is refused as a file type; where it is, the SVG's metadata is removed and the upload goes through
@@ -371,9 +398,8 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
 
   defp png_chunks(_, acc), do: acc
 
-  # the 800x900 fixture is 622x700 in the box; the stored file is the whole upload where the image sizes can be read (the `Image` library), which makes `max` close enough to the default to be it. Without it the sizes are unknown and the default is the resized file
-  defp fixture_size("Image library"), do: {800, 900}
-  defp fixture_size(_branch), do: {622, 700}
+  # the 800x900 fixture is 622x700 in the box; the stored file is the whole upload, as the image sizes can be read (by the `Image` library, `vipsheader` or `identify`), which makes `max` close enough to the default to be it
+  defp fixture_size(_branch), do: {800, 900}
 
   defp use_tools(tools),
     do:
@@ -393,8 +419,21 @@ defmodule Bonfire.Files.AnimatedEmojiUploadTest do
   # the file the definition made, not the `max` file of the row (the largest size, which a later definition is made from)
   defp made_files(creator), do: creator |> stored_files() |> Enum.reject(&(&1 =~ ".max."))
 
-  # `{width, height, frames}`, reading every page
+  # `{width, height, frames}`, reading every page: ImageMagick's `identify` prints one line per frame, so a host without the `Image` library can read them
   defp image_info(path) do
+    if System.find_executable("identify") do
+      {out, 0} = System.cmd("identify", ["-format", "%w %h\n", path], stderr_to_stdout: true)
+
+      [[width, height] | _] =
+        frames = out |> String.split("\n", trim: true) |> Enum.map(&String.split/1)
+
+      {String.to_integer(width), String.to_integer(height), length(frames)}
+    else
+      image_info_with_image_lib(path)
+    end
+  end
+
+  defp image_info_with_image_lib(path) do
     {:ok, img} = Image.open(path, pages: :all)
 
     frames =

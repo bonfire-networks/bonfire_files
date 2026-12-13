@@ -217,6 +217,8 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
       a = upload!(a_user, ImageUploader, image_with_exif_file())
       before = stored_files(a_user)
 
+      # the stored file (142 x 142) fits the icon, so it would be the icon as it is, and not stored again (`AddedVersions`): an icon box under its size makes the icon a file of its own
+      Process.put([:bonfire_files, Bonfire.Files, :max_sizes, :icon, :size], 100)
       icon = upload!(a_user, IconUploader, image_with_exif_file())
 
       assert icon.id == a.id
@@ -271,7 +273,8 @@ defmodule Bonfire.Files.OriginalHashDedupeTest do
       upload!(a_user, ImageUploader, image_with_exif_file())
 
       # a limit of 100 bytes, under the fixture's size
-      Process.put([:bonfire_files, :max_user_images_file_size], 0.0001)
+      Process.put([:bonfire_files, :max_image_serving_size], 0.0001)
+      Process.put([:bonfire_files, :image_upload_ratio], 1)
 
       assert {:error, _} = Files.upload(ImageUploader, b_user, image_with_exif_file())
       assert [] = stored_files(b_user)

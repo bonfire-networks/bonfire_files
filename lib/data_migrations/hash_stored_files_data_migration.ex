@@ -65,7 +65,7 @@ defmodule Bonfire.Files.DataMigrations.HashStoredFiles do
   end
 
   defp write_unless_held(repo, row, hash) do
-    case Media.get_by_original_hash(hash, Bonfire.Files.DocumentUploader) do
+    case Media.get_by_original_hash(hash) do
       {:ok, _other_row} ->
         :ok
 

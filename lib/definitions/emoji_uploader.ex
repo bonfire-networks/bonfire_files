@@ -48,7 +48,8 @@ defmodule Bonfire.Files.EmojiUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
-        name: l("Maximum width and height of custom emoji (pixels)"),
+        name: l("Maximum width and height of custom emoji"),
+        unit: l("pixels"),
         description: l("An emoji bigger than this is shrunk to fit it."),
         scopes: [:instance],
         access: [read: :edit],
@@ -86,12 +87,8 @@ defmodule Bonfire.Files.EmojiUploader do
   end
 
   @impl true
-  def max_file_size do
-    Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
-      0.2
-    )
-  end
+  # 0.2 MB: a custom emoji is small. Not set by the image upload limit (`Bonfire.Files.ServingSize`) or the old `max_user_images_file_size` setting; to allow more, change this value
+  def max_file_size, do: 0.2 |> Files.normalise_size() |> round()
 
   def list(scope_or_opts),
     do: Bonfire.Common.Settings.get(:custom_emoji, nil, scope_or_opts)

@@ -203,16 +203,34 @@ defmodule Bonfire.Files.UploadGpsMetadataTest do
         assert stored_files(creator) == []
       end
 
-      test "a GIF is refused when gifsicle is absent (nothing strips it)" do
-        put_detection(unquote(exiftool))
-        Process.put([:bonfire_files, :choose_executable, "gifsicle"], false)
-        creator = fake_user!()
-        path = Path.join(@fixtures, "gps_anim.gif")
+      if exiftool == nil do
+        # exiftool strips a GIF too (and keeps its frames), so gifsicle's absence no longer refuses it
+        test "a GIF is stripped by exiftool when gifsicle is absent" do
+          put_detection(unquote(exiftool))
+          Process.put([:bonfire_files, :choose_executable, "gifsicle"], false)
+          creator = fake_user!()
+          path = Path.join(@fixtures, "gps_anim.gif")
 
-        assert {:error, %Bonfire.Fail{code: :location_metadata}} =
-                 Files.upload(ImageUploader, creator, %{path: path, filename: "gps_anim.gif"})
+          assert {:ok, _} =
+                   Files.upload(ImageUploader, creator, %{path: path, filename: "gps_anim.gif"})
 
-        assert stored_files(creator) == []
+          stored = stored_files(creator)
+          assert stored != []
+          leaks = for f <- stored, leak = gps_leak(f), do: {f, leak}
+          assert leaks == []
+        end
+      else
+        test "a GIF is refused when gifsicle is absent (nothing strips it)" do
+          put_detection(unquote(exiftool))
+          Process.put([:bonfire_files, :choose_executable, "gifsicle"], false)
+          creator = fake_user!()
+          path = Path.join(@fixtures, "gps_anim.gif")
+
+          assert {:error, %Bonfire.Fail{code: :location_metadata}} =
+                   Files.upload(ImageUploader, creator, %{path: path, filename: "gps_anim.gif"})
+
+          assert stored_files(creator) == []
+        end
       end
 
       test "a PDF without a location is accepted, even where its text says \"location\"" do

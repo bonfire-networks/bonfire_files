@@ -1025,6 +1025,9 @@ defmodule Bonfire.Files.Media do
         media,
         opts
       ) do
+    # the feeds an object is addressed to depend on where it comes from (`is_local?`), which reads its `:peered`
+    media = repo().maybe_preload(media, :peered)
+
     with {:ok, activity} <-
            Bonfire.Social.Objects.publish(
              creator,

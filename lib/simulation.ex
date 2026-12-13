@@ -36,9 +36,24 @@ defmodule Bonfire.Files.Simulation do
     path: Path.expand("../test/fixtures/tn_150.jpg", __DIR__),
     filename: "tn_150.jpg"
   }
+  @clean_png_file %{
+    path: Path.expand("../test/fixtures/gps/clean.png", __DIR__),
+    filename: "clean.png"
+  }
+  @clean_jpeg_file %{
+    path: Path.expand("../test/fixtures/gps/clean.jpg", __DIR__),
+    filename: "clean.jpg"
+  }
   def icon_file, do: @icon_file
   def image_file, do: @image_file
   def image_with_exif_file, do: @jpeg_exif_file
+
+  @doc """
+  Distinct image files (different bytes, so different hashes) that `Bonfire.Files.ImageUploader` accepts, with no GPS data. The first is `icon_file/0`.
+  """
+  def image_files,
+    do: [@icon_file, @image_file, @jpeg_exif_file, @clean_png_file, @clean_jpeg_file]
+
   def text_file, do: @text_file
   def pdf_file, do: @pdf_file
   def audio_file, do: @audio_file

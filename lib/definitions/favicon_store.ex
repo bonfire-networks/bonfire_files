@@ -166,10 +166,6 @@ defmodule Bonfire.Files.FaviconStore do
   end
 
   @impl true
-  def max_file_size do
-    Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
-      1
-    )
-  end
+  # 0.5 MB: a favicon is shown small. Not set by the image upload limit (`Bonfire.Files.ServingSize`) or the old `max_user_images_file_size` setting; to allow more, change this value
+  def max_file_size, do: 0.5 |> Files.normalise_size() |> round()
 end

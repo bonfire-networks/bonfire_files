@@ -146,7 +146,7 @@ defmodule Bonfire.Files.DataMigrations.HashStoredFilesTest do
 
     hashed = Enum.count([a, b], &hash_of/1)
     assert hashed == 1
-    assert {:ok, _} = Media.get_by_original_hash(sha256_of(pdf_file().path), DocumentUploader)
+    assert {:ok, _} = Media.get_by_original_hash(sha256_of(pdf_file().path))
   end
 
   test "after the run, a new upload of the same PDF by another user reuses the old row's file" do

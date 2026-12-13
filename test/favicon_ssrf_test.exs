@@ -158,10 +158,9 @@ defmodule Bonfire.Files.FaviconSSRFTest do
       conn: conn,
       cached: cached
     } do
-      url = serve_png()
+      # the favicon limit is 0.5 MB: the fixture PNG with padding after its end is over it
+      url = serve("image/png", @png <> :binary.copy(<<0>>, 600_000))
       allow!(url)
-      # in MB, so the fixture PNG is over the limit
-      Process.put([:bonfire_files, :max_user_images_file_size], byte_size(@png) / 2 / 1_000_000)
 
       conn = get(conn, app_link(url))
 

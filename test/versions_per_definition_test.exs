@@ -27,7 +27,7 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
   defp png_upload(dir, width, height, name \\ "pic.png") do
     path = Path.join(dir, name)
 
-    Image.new!(width, height, color: [10, 120, 200]) |> Image.write!(path)
+    File.cp!(Bonfire.Files.TestImages.solid_png!(width, height, color: {10, 120, 200}), path)
     %{path: path, filename: name}
   end
 
@@ -35,6 +35,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
     do: Files.local_path(TestSizesUploader, media, version)
 
   describe "a definition with 3 versions" do
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @describetag :image_tool
     test "stores 3 files with 3 names, each of the size its transform gave", %{
       creator: creator,
       dir: dir
@@ -167,6 +169,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
     defp default_size(media),
       do: MediaEdit.dimensions(Files.local_path(ImageUploader, media, :default))
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a 4000 by 3000 upload keeps a max of 1500 by 1125, with no location", %{
       creator: creator,
       dir: dir
@@ -184,6 +188,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       refute Bonfire.Files.LocationMetadata.find(Files.local_path(ImageUploader, media, :max))
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "the same 4000 by 3000 upload as a post image is 700 by 525", %{
       creator: creator,
       dir: dir
@@ -193,6 +199,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {1500, 1125} = max_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a lowered banner box changes what max keeps", %{creator: creator, dir: dir} do
       Process.put([:bonfire_files, Bonfire.Files, :max_sizes, :banner, :width], 600)
       Process.put([:bonfire_files, Bonfire.Files, :max_sizes, :banner, :height], 200)
@@ -200,6 +208,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {700, 525} = max_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a raised post image box sets the size of max", %{creator: creator, dir: dir} do
       Process.put([:bonfire_files, ImageUploader, :max_width], 2000)
       Process.put([:bonfire_files, ImageUploader, :max_height], 2000)
@@ -207,6 +217,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {2000, 1500} = max_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "an upload smaller than the rule's size keeps its bytes in max, which is the default file itself",
          %{creator: creator, dir: dir} do
       assert {:ok, media} = Files.upload(ImageUploader, creator, png_upload(dir, 300, 200))
@@ -220,12 +232,16 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert [] = stored_files(creator)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "no upscaling: a 100 by 60 banner and max stay 100 by 60", %{creator: creator, dir: dir} do
       assert {:ok, media} = Files.upload(BannerUploader, creator, png_upload(dir, 100, 60))
       assert {100, 60} = max_size(media)
       assert {100, 60} = default_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "an 800 by 2000 upload: max is kept whole, the banner is cut on its tall side only", %{
       creator: creator,
       dir: dir
@@ -235,6 +251,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {800, 500} = default_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "the same 800 by 2000 upload as an icon and as a post image", %{
       creator: creator,
       dir: dir
@@ -254,11 +272,15 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {800, 2000} = max_size(image)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a 100 by 300 icon is 100 by 142", %{creator: creator, dir: dir} do
       assert {:ok, media} = Files.upload(IconUploader, creator, png_upload(dir, 100, 300))
       assert {100, 142} = default_size(media)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "an extreme ratio is cut to the limit before the resize, on either axis", %{
       creator: creator,
       dir: dir
@@ -274,6 +296,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {600, 100} = max_size(wide)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a ratio exactly at the limit is stored as is, and 2.5 to 1 is not cropped", %{
       creator: creator,
       dir: dir
@@ -289,6 +313,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {800, 2000} = max_size(plain)
     end
 
+    # the fixture (a bright band on a dark image) is drawn, and the crop read back, with the Image library; no solid-colour PNG shows where a crop was made
+    @tag :image_lib
     test "the ratio crop is the attention crop, not a corner crop", %{creator: creator, dir: dir} do
       path = Path.join(dir, "bright.png")
 
@@ -307,6 +333,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
   end
 
   describe "readers resolve a definition's version, with the old fallback" do
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @describetag :image_tool
     alias Bonfire.Files.{BannerUploader, IconUploader, ImageUploader}
 
     # a post image row with the icon's file added under `icon:default`, as a definition added to a row leaves it
@@ -363,6 +391,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
 
     defp dims(media, version), do: MediaEdit.dimensions(Files.local_path(nil, media, version))
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a 600 by 800 post image stores one file: the default is 600 by 800 and max is that file",
          %{creator: creator, dir: dir} do
       assert {:ok, media} = Files.upload(ImageUploader, creator, png_upload(dir, 600, 800))
@@ -377,6 +407,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {600, 800} == {media.file.metadata[:width], media.file.metadata[:height]}
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "a 4000 by 3000 post image stores two files: 700 by 525 and the 1500 by 1125 max", %{
       creator: creator,
       dir: dir
@@ -388,6 +420,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {1500, 1125} = dims(media, :max)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "an emoji of 150 by 150 (1.37 times the 128 box) stores one file, one of 190 by 190 (2.2 times) two",
          %{creator: creator, dir: dir} do
       assert {:ok, small} =
@@ -404,6 +438,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       refute bigger.file.metadata["max"]["id"] == bigger.file.id
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "the factor is a setting: at 1 only the same size is reused", %{
       creator: creator,
       dir: dir
@@ -416,6 +452,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {600, 800} = dims(media, :max)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "the boundary at the 700 box: 980 by 700 (1.96 times) is one file, 990 by 700 (2 times) two",
          %{
            creator: creator,
@@ -435,6 +473,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
       assert {990, 700} = dims(over, :max)
     end
 
+    # the upload is resized by an image tool, and its stored sizes read by one
+    @tag :image_tool
     test "control: an icon keeps its own file", %{creator: creator, dir: dir} do
       assert {:ok, media} = Files.upload(IconUploader, creator, png_upload(dir, 600, 800))
 

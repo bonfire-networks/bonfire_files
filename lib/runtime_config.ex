@@ -157,10 +157,10 @@ defmodule Bonfire.Files.RuntimeConfig do
     log_dropped_media(media.dropped)
 
     config :bonfire_files,
-      strip_author_metadata: System.get_env("STRIP_IMAGE_AUTHOR_METADATA") in @yes?,
+      # `strip_author_metadata` comes from `STRIP_IMAGE_AUTHOR_METADATA` where it is read and declared (`default_from_env:`, `Bonfire.Files.MediaEdit.strip_author_metadata?/0`)
       image_media_types: media.global.image_media_types,
       image_media_extensions: media.global.image_media_extensions,
-      # the upload limits and the image box come from the environment where each is read and declared (`default_from_env:`): `UPLOAD_LIMIT`, `UPLOAD_LIMIT_IMAGES`, `UPLOAD_LIMIT_VIDEOS`, `UPLOAD_LIMIT_IMAGE_MEGAPIXELS`, `IMAGE_MAX_W` and `IMAGE_MAX_H`
+      # the upload limits and the image box come from the environment where each is read and declared (`default_from_env:`): `UPLOAD_LIMIT`, `UPLOAD_LIMIT_VIDEOS`, `UPLOAD_LIMIT_IMAGE_MEGAPIXELS`, `IMAGE_MAX_W` and `IMAGE_MAX_H`. `UPLOAD_LIMIT_IMAGES` is read where the image limit is worked out (`Bonfire.Files.ServingSize`), as the image limit is no longer a declared setting of its own
       all_allowed_media_types: media.global.all_allowed_media_types,
       all_allowed_media_extensions: media.global.all_allowed_media_extensions
 

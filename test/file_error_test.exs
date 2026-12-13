@@ -17,8 +17,14 @@ defmodule Bonfire.Files.Test.FileErrors do
 
   describe "file size check" do
     setup do
-      Process.put([:bonfire_files, :max_user_images_file_size], 0.0001)
-      on_exit(fn -> Process.delete([:bonfire_files, :max_user_images_file_size]) end)
+      # the image upload limit is the serving size times the ratio: a ratio of 1 makes it the serving size
+      Process.put([:bonfire_files, :max_image_serving_size], 0.0001)
+      Process.put([:bonfire_files, :image_upload_ratio], 1)
+
+      on_exit(fn ->
+        Process.delete([:bonfire_files, :max_image_serving_size])
+        Process.delete([:bonfire_files, :image_upload_ratio])
+      end)
     end
 
     test "file is too big" do

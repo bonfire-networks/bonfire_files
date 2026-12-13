@@ -65,7 +65,8 @@ defmodule Bonfire.Files.UrlUploadChecksTest do
 
   test "an over-size image is refused with the size error, the download is stopped, and no temp file is left",
        %{me: me} do
-    Process.put([:bonfire_files, :max_user_images_file_size], 1)
+    Process.put([:bonfire_files, :max_image_serving_size], 1)
+    Process.put([:bonfire_files, :image_upload_ratio], 1)
     uri = endless_server(:s, "image/png", @png)
     before = temp_files()
 

@@ -191,6 +191,9 @@ defmodule Bonfire.Files.DeleteVersionsTest do
 
     test "a definition added through one row is on both rows: deleting one keeps every file, deleting the last leaves none" do
       {a_user, a, b_user, b} = shared_pair()
+
+      # a stored file (142 x 142) that fits the icon is the icon as it is, and not stored again (`AddedVersions`): an icon box under its size makes the icon a file of its own
+      Process.put([:bonfire_files, Bonfire.Files, :max_sizes, :icon, :size], 100)
       assert {:ok, _} = Bonfire.Files.AddedVersions.add(a, Bonfire.Files.IconUploader)
       assert [_, _] = stored_files(a_user)
       assert [] = stored_files(b_user)
@@ -287,11 +290,12 @@ defmodule Bonfire.Files.DeleteVersionsTest do
   end
 
   describe "the versions a definition does not list (`max`, the added definitions)" do
+    # the upload is resized by an image tool (or kept whole, when it is small), and its stored size read by one
+    @describetag :image_tool
     alias Bonfire.Files.IconUploader
 
     defp built_png(width, height, name) do
-      path = Path.join(System.tmp_dir!(), "#{System.unique_integer([:positive])}_#{name}")
-      Image.new!(width, height, color: [10, 120, 200]) |> Image.write!(path)
+      path = Bonfire.Files.TestImages.solid_png!(width, height, color: {10, 120, 200})
       on_exit(fn -> File.rm(path) end)
       %{path: path, filename: name}
     end
@@ -356,6 +360,39 @@ defmodule Bonfire.Files.DeleteVersionsTest do
       assert {:ok, _} = Media.soft_delete(media)
 
       assert [_, _] = stored_files(creator)
+    end
+  end
+
+  describe "an image upload on a host without the Image library" do
+    setup do
+      creator = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)
+      Process.put([:bonfire_files, :choose_executable, Image], false)
+      {:ok, creator: creator}
+    end
+
+    test "without the Image library, an upload stores one file when max would equal the default",
+         %{creator: creator} do
+      assert {:ok, media} = Files.upload(ImageUploader, creator, icon_file())
+
+      assert [_] = stored_files(creator)
+      assert media.file.metadata["max"]["id"] == media.file.id
+    end
+
+    # with no tool to resize either, the upload is refused (`:no_image_tool`): the sizes are unknown here while the resize tools still work
+    test "when no tool can read the size of an image, max is the default file", %{
+      creator: creator
+    } do
+      for tool <- ["vipsheader", "identify"],
+          do: Process.put([:bonfire_files, :choose_executable, tool], false)
+
+      assert {:ok, media} = Files.upload(ImageUploader, creator, image_file())
+
+      assert [_] = stored_files(creator)
+      assert media.file.metadata["max"]["id"] == media.file.id
+
+      Files.delete_files(ImageUploader, media, current_user: creator)
+      assert [] = stored_files(creator)
     end
   end
 end

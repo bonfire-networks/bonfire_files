@@ -21,7 +21,8 @@ defmodule Bonfire.Files.IconUploader do
     debug(filename, "transform")
 
     # an animated PNG is not cropped or resized (it would lose its frames): stored as it is, or refused when bigger than the icon
-    (Bonfire.Files.MediaEdit.apng_transform(path, max_size(), max_size()) ||
+    (Bonfire.Files.MediaEdit.apng_transform(path, max_size(), max_size(), scope) ||
+       Bonfire.Files.ServingSize.keep(filename, path, {:crop, max_size(), max_size()}, scope) ||
        Bonfire.Files.MediaEdit.thumbnail(filename, max_size(), scope))
     |> debug() ||
       :noaction
@@ -32,7 +33,8 @@ defmodule Bonfire.Files.IconUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
-        name: l("Maximum width and height of avatar or icon images (pixels)"),
+        name: l("Maximum width and height of avatar or icon images"),
+        unit: l("pixels"),
         description:
           l("Set a maximum width/height for automatically resizing avatar or icon images."),
         scopes: [:instance],
@@ -68,10 +70,5 @@ defmodule Bonfire.Files.IconUploader do
   end
 
   @impl true
-  def max_file_size do
-    Files.normalise_size(
-      Bonfire.Common.Config.get([:bonfire_files, :max_user_images_file_size], 5),
-      5
-    )
-  end
+  def max_file_size, do: Bonfire.Files.ServingSize.max_upload_size()
 end

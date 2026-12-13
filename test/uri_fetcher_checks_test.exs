@@ -109,7 +109,8 @@ defmodule Bonfire.Files.UriFetcherChecksTest do
 
   describe "size, with a definition" do
     setup do
-      Process.put([:bonfire_files, :max_user_images_file_size], 1)
+      Process.put([:bonfire_files, :max_image_serving_size], 1)
+      Process.put([:bonfire_files, :image_upload_ratio], 1)
       :ok
     end
 
@@ -150,7 +151,8 @@ defmodule Bonfire.Files.UriFetcherChecksTest do
   describe "no definition given" do
     setup do
       # images 1 MB, videos 2 MB, documents 1 MB
-      Process.put([:bonfire_files, :max_user_images_file_size], 1)
+      Process.put([:bonfire_files, :max_image_serving_size], 1)
+      Process.put([:bonfire_files, :image_upload_ratio], 1)
       Process.put([:bonfire_files, :max_user_video_file_size], 2)
       Process.put([:bonfire_files, :max_upload_size], 1)
       :ok
@@ -374,7 +376,8 @@ defmodule Bonfire.Files.UriFetcherChecksTest do
     end
 
     test "a body over the size is not retried", %{path: path} do
-      Process.put([:bonfire_files, :max_user_images_file_size], 1)
+      Process.put([:bonfire_files, :max_image_serving_size], 1)
+      Process.put([:bonfire_files, :image_upload_ratio], 1)
       uri = endless_server(:s, "image/png", @png)
 
       assert {:error, %Bonfire.Fail{code: :file_too_large}} =
@@ -498,7 +501,8 @@ defmodule Bonfire.Files.UriFetcherChecksTest do
         spawn(fn ->
           Process.put(:ssrf_allow_hosts, allowed)
           # a size that is never reached, so that the download goes on until the caller is stopped
-          Process.put([:bonfire_files, :max_user_images_file_size], 10_000)
+          Process.put([:bonfire_files, :max_image_serving_size], 10_000)
+          Process.put([:bonfire_files, :image_upload_ratio], 1)
           send(test_pid, :calling)
           UriFetcher.fetch_to_file(uri, path, ImageUploader)
         end)

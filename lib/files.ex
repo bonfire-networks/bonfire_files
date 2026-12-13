@@ -52,6 +52,13 @@ defmodule Bonfire.Files do
   @cast [:id, :media_id]
   @required [:media_id]
 
+  @entrepot_storage_map %{
+    "s3" => Entrepot.Storages.S3,
+    "local" => Entrepot.Storages.Disk
+  }
+
+  @entrepot_storage_keys Map.keys(@entrepot_storage_map)
+
   @doc """
   Attempt to store a file, returning an upload, for any parent item that
   participates in the meta abstraction, providing the user/context of
@@ -232,6 +239,8 @@ defmodule Bonfire.Files do
                creator_id: context_id(context),
                file_info: file_info,
                client_name: e(attrs, :client_name, nil),
+               # the upload option that asks an image definition for a stricter metadata check than the instance setting (see `Bonfire.Files.ServingSize.metadata_check/0`)
+               metadata_check: opts[:metadata_check],
                # a row to fill keeps its own id (see `cache_remote/2`), so it is never replaced by an earlier row
                fill_id: e(attrs, :fill, :id, nil)
              },
@@ -428,7 +437,8 @@ defmodule Bonfire.Files do
       Config.declare_and_get(
         [
           category: :upload_limits,
-          name: l("Maximum size of uploaded images (megapixels)"),
+          name: l("Maximum size of uploaded images"),
+          unit: l("megapixels"),
           description:
             l("An image that declares more pixels than this is refused before it is decoded."),
           scopes: [:instance],
@@ -1045,11 +1055,6 @@ defmodule Bonfire.Files do
     "/files/redir/#{entrepot_storage_name(storage)}/#{path}"
   end
 
-  @entrepot_storage_map %{
-    "s3" => Entrepot.Storages.S3,
-    "local" => Entrepot.Storages.Disk
-  }
-
   @doc """
   The URL a `/files/redir/<storage>/<path>` request redirects to, or nil. Besides `local` and `s3`, `storage` can be a key in `config :bonfire_files, redir_storages: %{"key" => kind}`, where `kind` is:
 
@@ -1090,6 +1095,14 @@ defmodule Bonfire.Files do
         %{}
     end
   end
+
+  @doc """
+  The storage names a `/files/redir/<name>/<id>` URL can have: our own (`"local"`, `"s3"`) and each key of `redir_storages/0`. For finding a file by its id whichever of them a stored URL names (see `Bonfire.Files.InlineMedia`).
+
+  Limits: only the names known now. A URL naming a key since removed from config isn't listed, nor is `remote` (a lookup that exists with no config, see `Bonfire.Files.RemoteMedia.pending_link_url/1`). Alternative: `redir_storages/0` for the configured keys alone.
+  """
+  def redir_storage_names,
+    do: Enum.uniq(@entrepot_storage_keys ++ Map.keys(redir_storages()))
 
   # what a configured `/files/redir` storage key stands for (see `redir_url/2`), or nil
   # `remote`, a lookup by the media's id, is there without config: it is the storage that pages link a pending remote file to (see `Bonfire.Files.RemoteMedia.pending_link_url/1`); a configured `remote` key replaces it
@@ -1523,6 +1536,8 @@ defmodule Bonfire.Files do
   - `delete_source: true`: after the row is updated, delete the source files (never before, and never when a copy failed).
   - `copy_opts:` options for `Entrepot.copy/3`, eg. `source: [...]` for a source S3 with other credentials than the destination's.
 
+  With `delete_source: true`, a `/files/redir` URL that names the old storage points at the deleted file. That includes the URL in post bodies here and in copies of them already federated (the redirect builds a `local` or `s3` URL with no lookup of the media). Where a body places the media (see `Bonfire.Files.InlineMedia`) it still finds it, but a copy elsewhere or a link to the old URL breaks. Alternative: keep the source (the default), and delete it later once no such URL is wanted.
+
   Check of the copies: each must exist in the destination, and where the source and the destination both have a local path their sizes must be equal. A copy that fails the check is removed from the destination and the media is left as it was. For a destination without a local path (S3) only the existence is checked.
 
   For an instance: switch `config :bonfire_files, :storage` first, so no new file lands on the old storage, then move, then delete the sources in a second pass. Moving first leaves a window of uploads on the old storage, which a second move run also finds.
@@ -1645,6 +1660,8 @@ defmodule Bonfire.Files do
   Moves every media whose file is not on `dest_storage` yet (see `move_to_storage/3`), by id, a batch at a time. It can be stopped and run again: a media already moved is no longer selected, and one that failed is tried again by the next run.
 
   Gives `{:ok, %{moved: count, failed: [{media_id, reason}]}}`. A failure is logged and does not stop the run.
+
+  With `delete_source: true`, a `/files/redir` URL that names the old storage points at the deleted file, in bodies here and in copies already federated (see `move_to_storage/3`). Alternative: keep the source.
 
   Options (all of `move_to_storage/3`'s, and):
   - `batch_size:` media per batch, 100 by default.

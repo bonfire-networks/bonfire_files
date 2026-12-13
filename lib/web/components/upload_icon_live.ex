@@ -8,6 +8,9 @@ defmodule Bonfire.Files.Web.UploadIconLive do
   prop set_field, :any, default: nil
   prop set_fn, :any, default: nil
   prop uploader, :any, default: Bonfire.Files.IconUploader
+
+  # options passed to the upload, as a map (a keyword list does not go through the props of a Surface component), eg. `%{metadata_check: :location}` (see `Bonfire.Files.ServingSize.keep/4`); none are set by default
+  prop upload_opts, :any, default: %{}
   prop label, :string, default: nil
   prop wrapper_class, :css_class, default: ["flex items-center gap-4"]
   prop label_on_hover, :boolean, default: true

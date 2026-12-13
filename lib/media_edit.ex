@@ -8,7 +8,6 @@ defmodule Bonfire.Files.MediaEdit do
   alias Bonfire.Common.Extend
   alias Bonfire.Common.Types
 
-  @yes? ~w(true yes 1)
   @vips_save_exts ~w(jpg jpeg jpe jfif png gif webp)
   @animation_fields ~w(page-height n-pages delay loop gif-delay gif-loop background)
 
@@ -601,6 +600,148 @@ defmodule Bonfire.Files.MediaEdit do
 
   defp strip_metadata_tool(_ext), do: nil
 
+  @strippable_exts ~w(jpg jpeg png webp gif)
+
+  @doc """
+  Writes a copy of the image at `path` with its EXIF, XMP, IPTC and other metadata removed, without decoding and encoding the pixels again, and gives `{:ok, copy_path}` (a new temporary file, for the caller to hand on or remove), or `nil` when there is no tool for the type or it failed. The type is found as `image_ext/2` does.
+
+  The tools, in this order, each only if `choose_executable/2` finds it:
+  1. `exiftool`, for a JPEG, PNG (an animated one too, with its frames), WebP and GIF: everything is removed except the ICC colour profile
+  2. `jpegtran`, for a JPEG: `-copy icc` is lossless and keeps the colour profile
+  3. `webpmux` for a WebP and `gifsicle` for a GIF, as `strip_metadata/2` uses them (they keep no colour profile that is not part of the image data)
+
+  Limits: a PNG has no other tool, so with no `exiftool` it gives `nil`; so does any other type (SVG, TIFF, HEIC). It does not check that nothing is left: call `Bonfire.Files.EmbeddedMetadata.find/1` on the copy. It does not look at the EXIF orientation: removing an orientation other than 1 makes browsers show the picture turned, so see `exif_orientation/1`.
+  """
+  def strip_to_file(path, filename, scope \\ nil) when is_binary(path) do
+    ext = image_ext(filename, scope)
+
+    if ext in @strippable_exts do
+      output = Entrepot.LocalFile.temp_path("." <> ext)
+
+      result =
+        exiftool_strip(path, output) || jpegtran_strip(ext, path, output) ||
+          other_tool_strip(ext, filename, path, output)
+
+      case result do
+        {:ok, _} ->
+          {:ok, output}
+
+        _ ->
+          File.rm(output)
+          nil
+      end
+    end
+  end
+
+  defp exiftool_strip(path, output) do
+    if exe = choose_executable(:strip, "exiftool") do
+      # `-all=` removes every tag, then the colour profile is copied back from the input, and with the setting `strip_author_metadata` off the artist and copyright too (what `Image.minimize_metadata` keeps in a re-encode; no other tool can keep chosen tags); `-o` writes a new file and leaves the input as it is
+      keep = if strip_author_metadata?(), do: [], else: ["-EXIF:Artist", "-EXIF:Copyright"]
+
+      run_tool(
+        exe,
+        ["-all=", "-tagsFromFile", "@", "-icc_profile"] ++ keep ++ ["-q", "-o", output, path]
+      )
+    end
+  end
+
+  defp jpegtran_strip(ext, path, output) when ext in ["jpg", "jpeg"] do
+    if exe = choose_executable(:strip, "jpegtran"),
+      do: run_tool(exe, ["-copy", "icc", "-outfile", output, path])
+  end
+
+  defp jpegtran_strip(_ext, _path, _output), do: nil
+
+  # the clauses of `strip_metadata/2`: gifsicle as a command, webpmux as a function
+  defp other_tool_strip(ext, filename, path, output) do
+    case strip_metadata_tool(ext) do
+      {exe, args} when is_function(args, 2) ->
+        run_tool(exe, args.(path, output))
+
+      fun when is_function(fun, 2) ->
+        with {:ok, %Entrepot.LocalFile{path: stripped}} <-
+               fun.(nil, %Entrepot.LocalFile{path: path, file_name: Path.basename(filename)}) do
+          File.rename(stripped, output)
+          |> case do
+            :ok -> {:ok, output}
+            error -> error
+          end
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The EXIF orientation of the image at `path`: an integer 1 to 8, `nil` when it has none, or `:unknown` when no tool can tell (`exiftool`, else `vipsheader`, else ImageMagick's `identify`).
+
+  An orientation other than 1 means the picture is stored turned, and viewers turn it back from the EXIF tag: so a file whose EXIF is removed must have its pixels turned first (a re-encode does), and is shown turned if it is not.
+  """
+  def exif_orientation(path) when is_binary(path) do
+    Enum.find_value([:exiftool, :vipsheader, :identify], :unknown, fn tool ->
+      case orientation_with(tool, path) do
+        :unknown -> nil
+        answer -> {:answer, answer}
+      end
+    end)
+    |> case do
+      {:answer, answer} -> answer
+      :unknown -> :unknown
+    end
+  end
+
+  # the answer of one tool: an integer, `nil` for none, or `:unknown` (the tool is absent or can't read the file), so that the next tool is asked
+  defp orientation_with(:exiftool, path) do
+    with exe when is_binary(exe) <- choose_executable(:orientation, "exiftool"),
+         {:ok, out} <- run_tool(exe, ["-s3", "-n", "-Orientation", path], error_lines: :infinity) do
+      parse_orientation(out)
+    else
+      _ -> :unknown
+    end
+  end
+
+  defp orientation_with(:vipsheader, path) do
+    with exe when is_binary(exe) <- choose_executable(:orientation, "vipsheader"),
+         number when is_integer(number) <- vips_header_field(exe, "orientation", path) do
+      # 0 when the image has none
+      if number == 0, do: nil, else: number
+    else
+      _ -> :unknown
+    end
+  end
+
+  @orientation_names %{
+    "TopLeft" => 1,
+    "TopRight" => 2,
+    "BottomRight" => 3,
+    "BottomLeft" => 4,
+    "LeftTop" => 5,
+    "RightTop" => 6,
+    "RightBottom" => 7,
+    "LeftBottom" => 8
+  }
+
+  defp orientation_with(:identify, path) do
+    with exe when is_binary(exe) <- choose_executable(:orientation, "identify"),
+         {:ok, out} <- run_tool(exe, ["-format", "%[orientation]", path], error_lines: :infinity) do
+      case String.trim(out) do
+        name when name in ["", "Undefined"] -> nil
+        name -> Map.get(@orientation_names, name, :unknown)
+      end
+    else
+      _ -> :unknown
+    end
+  end
+
+  defp parse_orientation(out) do
+    case out |> String.trim() |> Integer.parse() do
+      {number, ""} -> number
+      _ when out in ["", "\n"] -> nil
+      _ -> :unknown
+    end
+  end
+
   defp animated?(ext), do: ext in ["gif", "webp"]
 
   @png_signature <<137, 80, 78, 71, 13, 10, 26, 10>>
@@ -655,15 +796,19 @@ defmodule Bonfire.Files.MediaEdit do
   end
 
   @doc """
-  What to do with the file at `path` when it may be an APNG: `nil` if it isn't one (the caller goes on to its usual transformation), `:noaction` if it is one that fits in `max_width` x `max_height` (stored as it is, so its frames and loop stay; the location check still applies), else a transformation that refuses it with a `%Bonfire.Fail{}`, since resizing it would flatten it to its first frame.
+  What to do with the file at `path` when it may be an APNG: `nil` if it isn't one (the caller goes on to its usual transformation), else, if it fits in `max_width` x `max_height`, `:noaction` (stored as it is, so its frames and loop stay; the location check still applies) or, when a `scope` map is given, what `Bonfire.Files.ServingSize.strip/3` says: with the metadata check `:any`, a copy with its metadata chunks removed and every frame chunk untouched. Where that gives `nil` (the chunks can't be walked, or something is left), it is `:noaction`, since the alternative is to flatten it. A file that does not fit gets a transformation that refuses it with a `%Bonfire.Fail{}`, since resizing it would flatten it to its first frame.
+
+  `scope` is the upload's scope, as the definitions get it. Without it (`nil`, the default: emoji and the remote checks) an APNG that fits is stored as it is and nothing is stripped.
   """
-  def apng_transform(path, max_width, max_height) do
+  def apng_transform(path, max_width, max_height, scope \\ nil) do
     case apng_size(path) do
       nil ->
         nil
 
       {width, height} when width <= max_width and height <= max_height ->
-        :noaction
+        if is_map(scope),
+          do: Bonfire.Files.ServingSize.strip(path, path, scope) || :noaction,
+          else: :noaction
 
       _ ->
         fn _version, _file ->
@@ -881,19 +1026,15 @@ defmodule Bonfire.Files.MediaEdit do
     else
       false ->
         # TODO: cleanup the uploaded file if we won't be able to process it, to avoid filling up storage with unprocessable files
-        if Config.env() == :test and System.get_env("CI") in @yes? do
-          {:ok, file}
-        else
-          {:error,
-           %Bonfire.Fail{
-             code: :no_image_tool,
-             message:
-               l(
-                 "No image processing tool available. Please ask the instance admins to install Vips and/or ImageMagick tools."
-               ),
-             status: 500
-           }}
-        end
+        {:error,
+         %Bonfire.Fail{
+           code: :no_image_tool,
+           message:
+             l(
+               "No image processing tool available. Please ask the instance admins to install Vips and/or ImageMagick tools."
+             ),
+           status: 500
+         }}
 
       e ->
         error(e, "Could not create or save thumbnail")
@@ -909,12 +1050,30 @@ defmodule Bonfire.Files.MediaEdit do
       nil
   end
 
-  @doc "Whether resized images have all their metadata removed, rather than keeping the author's copyright and artist tags."
+  @doc """
+  Whether an uploaded image has all its metadata removed, rather than keeping the author's EXIF Artist and Copyright tags (`[:bonfire_files, :strip_author_metadata]`, an instance setting, off by default; the environment variable `STRIP_IMAGE_AUTHOR_METADATA` sets it while nothing is saved).
+
+  Limits: the tags are kept only where a tool can keep chosen tags: a re-encode with the `Image` library, and the exiftool strip of a kept original. vipsthumbnail and ImageMagick re-encodes, and the jpegtran, gifsicle and webpmux strips, remove them whatever the setting.
+  """
   def strip_author_metadata? do
-    Config.get([:bonfire_files, :strip_author_metadata], true,
-      name: l("Strip author metadata"),
-      description: l("Also remove the copyright and artist tags when resizing an uploaded image")
-    )
+    Config.declare_and_get(
+      [
+        category: :upload_limits,
+        name: l("Photographer's name and copyright in images"),
+        description: l("Kept only where this server's image tools can keep them."),
+        scopes: [:instance],
+        access: [read: :edit],
+        type: :boolean,
+        widget: :radios,
+        labels: %{
+          false: l("Keep them, so the credit stays with an image when someone downloads it"),
+          true: l("Remove them, with all other details")
+        }
+      ],
+      [:bonfire_files, :strip_author_metadata],
+      false,
+      default_from_env: "STRIP_IMAGE_AUTHOR_METADATA"
+    ) == true
   end
 
   # an animated image is opened with all its pages, as one tall image that the thumbnailer cuts back into frames
@@ -991,9 +1150,32 @@ defmodule Bonfire.Files.MediaEdit do
   @doc """
   Returns the pixel dimensions of an image (given as path, binary, or stream) as `{width, height}`, or `nil` if they can't be read.
 
-  Uses the `Image`/vix header so it does not fully decode the image, making it cheap enough to call at render time as a lazy backfill.
+  Only the header is read, the image is not decoded. The tools are tried in this order, each only if `choose_executable/2` finds it, and the first answer is used:
+
+  1. the `Image` library (in-process, no cost beyond opening the image). It reads a path, a binary or a stream.
+  2. `vipsheader` (two processes per call, one for the width and one for the height)
+  3. ImageMagick's `identify` (one process per call; of an animated image, the size of its first frame)
+
+  4. the header bytes of the file (`Bonfire.Files.ImageHeader.size/1`, needing no tool), for a PNG, JPEG, WebP or GIF. It trusts the size the file declares, and a decoder can still refuse the file. It is always tried, as it needs no tool, so it can't be turned off.
+
+  The two command line tools and the header reader read a path only: for a binary or a stream, which would need a temp file, they are not tried and the result is `nil` when `Image` is not available. Each process is run through the configured runner, so it is killed at the version timeout.
+
+  Returns `nil` when no tool is installed and the header is not one of those four types (or is cut short), or none can read the file. Callers that need a size to decide (eg. whether two files are the same size) must treat `nil` as "unknown".
   """
   def dimensions(file_path_or_binary_or_stream) do
+    case image_dimensions(file_path_or_binary_or_stream) ||
+           cli_dimensions(file_path_or_binary_or_stream) ||
+           header_dimensions(file_path_or_binary_or_stream) do
+      {_, _} = size ->
+        size
+
+      _ ->
+        error(file_path_or_binary_or_stream, "Could not read image dimensions")
+        nil
+    end
+  end
+
+  defp image_dimensions(file_path_or_binary_or_stream) do
     with true <- !!choose_executable(:dimensions, Image),
          {:ok, img} <- Image.open(file_path_or_binary_or_stream),
          width when is_integer(width) <- Image.width(img),
@@ -1001,39 +1183,58 @@ defmodule Bonfire.Files.MediaEdit do
          true <- width > 0 and height > 0 do
       {width, height}
     else
-      e ->
-        error(e, "Could not read image dimensions")
-        nil
+      _ -> nil
     end
   rescue
-    e ->
-      error(e, "Could not read image dimensions")
-      nil
+    _ -> nil
+  end
+
+  defp cli_dimensions(path) when is_binary(path),
+    do: vips_header_dimensions(path) || identify_dimensions(path)
+
+  defp cli_dimensions(_), do: nil
+
+  defp header_dimensions(path) when is_binary(path), do: Bonfire.Files.ImageHeader.size(path)
+
+  defp header_dimensions(_), do: nil
+
+  defp vips_header_dimensions(path) do
+    with exe when is_binary(exe) <- choose_executable(:dimensions, "vipsheader"),
+         width when is_integer(width) and width > 0 <- vips_header_field(exe, "width", path),
+         height when is_integer(height) and height > 0 <- vips_header_field(exe, "height", path) do
+      {width, height}
+    else
+      _ -> nil
+    end
+  end
+
+  defp identify_dimensions(path) do
+    # one line per frame: the first one is the size of the image
+    with exe when is_binary(exe) <- choose_executable(:dimensions, "identify"),
+         {:ok, out} <- run_tool(exe, ["-format", "%w %h\n", path], error_lines: :infinity),
+         [line | _] <- String.split(out, "\n", trim: true),
+         [w, h] <- String.split(line),
+         {width, ""} when width > 0 <- Integer.parse(w),
+         {height, ""} when height > 0 <- Integer.parse(h) do
+      {width, height}
+    else
+      _ -> nil
+    end
   end
 
   @doc """
   The number of pixels an image declares in its header (width times height), or `nil` if that can't be read. Nothing is decoded: a few KB of PNG can declare billions of pixels, which is what a thumbnailer would then try to allocate.
 
-  Reads it with the `Image`/vix header when that is available, else with `vipsheader`.
+  Reads it with `dimensions/1` (so with the tools it tries, in its order), from a path only. `nil` when no tool can read it.
   """
   def declared_pixels(path) when is_binary(path) do
     case dimensions(path) do
       {width, height} -> width * height
-      nil -> vips_header_pixels(path)
+      nil -> nil
     end
   end
 
   def declared_pixels(_), do: nil
-
-  defp vips_header_pixels(path) do
-    with exe when is_binary(exe) <- choose_executable(:dimensions, "vipsheader"),
-         width when is_integer(width) <- vips_header_field(exe, "width", path),
-         height when is_integer(height) <- vips_header_field(exe, "height", path) do
-      width * height
-    else
-      _ -> nil
-    end
-  end
 
   defp vips_header_field(exe, field, path) do
     # the whole output is parsed, so the runner keeps all of it

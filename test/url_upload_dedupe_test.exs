@@ -165,10 +165,12 @@ defmodule Bonfire.Files.UrlUploadDedupeTest do
   end
 
   describe "a definition added to the row of a URL already stored" do
+    # the versions added are made by an image tool, and their sizes read by one
+    @describetag :image_tool
     alias Bonfire.Files.{BannerUploader, IconUploader, ImageUploader, Media, MediaEdit}
 
     defp png_bytes(width, height, color \\ [10, 120, 200]),
-      do: Image.new!(width, height, color: color) |> Image.write!(:memory, suffix: ".png")
+      do: Bonfire.Files.TestImages.solid_png(width, height, color: List.to_tuple(color))
 
     # serves `bytes` at its own URL, as `tag`
     defp serve(tag, bytes, type \\ "image/png"),
