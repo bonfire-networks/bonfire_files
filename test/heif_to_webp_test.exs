@@ -34,6 +34,21 @@ defmodule Bonfire.Files.HeifToWebpTest do
   # the tool branches that can read a fixture: the `Image` library alone can't read a HEIC
   readable? = fn tools, fixture -> not (tools == @image_only and fixture =~ ".heic") end
 
+  # some ImageMagick builds read only the first frame of an animated AVIF (eg. 7.1.2-18 with libheif 1.21.2, as in test CI): the frames of `anim.avif` that `identify` reads
+  avif_frames =
+    case System.find_executable("identify") do
+      nil ->
+        0
+
+      identify ->
+        case System.cmd(identify, ["-format", "%p\n", Path.join(@fixtures, "anim.avif")],
+               stderr_to_stdout: true
+             ) do
+          {out, 0} -> length(String.split(out, "\n", trim: true))
+          _ -> 0
+        end
+    end
+
   if System.find_executable("exiftool") do
     for {branch, tools} <- @tool_branches,
         fixture <- ["gps.heic", "gps.avif"],
@@ -102,19 +117,21 @@ defmodule Bonfire.Files.HeifToWebpTest do
       end
     end
 
-    # ImageMagick keeps the frames of an animated AVIF (exiftool doesn't count the frames of a WebP, `vipsheader` does)
-    test "an animated AVIF emoji keeps its 3 frames as an animated WebP, with convert only" do
-      use_tools(@convert_only)
-      set_limits()
-      creator = fake_user!()
+    # ImageMagick keeps the frames of an animated AVIF (exiftool doesn't count the frames of a WebP, `vipsheader` does). Only where the installed ImageMagick reads all 3 frames.
+    if avif_frames >= 3 do
+      test "an animated AVIF emoji keeps its 3 frames as an animated WebP, with convert only" do
+        use_tools(@convert_only)
+        set_limits()
+        creator = fake_user!()
 
-      upload = upload!(creator, EmojiUploader, "anim.avif")
+        upload = upload!(creator, EmojiUploader, "anim.avif")
 
-      [stored] = made_files(creator)
-      assert Path.extname(stored) == ".webp"
-      assert upload.media_type == "image/webp"
-      assert exif(stored, "WebP_Flags") == "Animation"
-      assert frame_count(stored) == 3
+        [stored] = made_files(creator)
+        assert Path.extname(stored) == ".webp"
+        assert upload.media_type == "image/webp"
+        assert exif(stored, "WebP_Flags") == "Animation"
+        assert frame_count(stored) == 3
+      end
     end
 
     test "controls: a JPEG and a PNG upload still keep their own type" do
