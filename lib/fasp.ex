@@ -60,7 +60,9 @@ defmodule Bonfire.Files.Fasp do
              fallback_return: nil
            ),
          %{} = peer <- Utils.maybe_apply(Bonfire.Fasp.Peer, :to_fasp, [row], fallback_return: nil) do
-      Fasp.Media.PublicUrl.build(peer, namespace, hold.request_id, ext)
+      Utils.maybe_apply(Fasp.Media.PublicUrl, :build, [peer, namespace, hold.request_id, ext],
+        fallback_return: nil
+      )
     else
       _ -> nil
     end
@@ -81,7 +83,10 @@ defmodule Bonfire.Files.Fasp do
              fallback_return: nil
            ),
          %{} = peer <- Utils.maybe_apply(Bonfire.Fasp.Peer, :to_fasp, [row], fallback_return: nil),
-         {:ok, %{status: status} = answer} <- Fasp.Media.Client.media(peer, hold.request_id) do
+         {:ok, %{status: status} = answer} <-
+           Utils.maybe_apply(Fasp.Media.Client, :media, [peer, hold.request_id],
+             fallback_return: {:error, :no_media_provider}
+           ) do
       apply_status(hold, status, answer)
     else
       error ->

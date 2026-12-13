@@ -67,7 +67,9 @@ defmodule Bonfire.Files.RemoteMediaWorker do
          # only here is the `Fasp.Peer` of the row made (the Peer load and the key derivation are done just for this call)
          %{} = peer <-
            maybe_apply(Bonfire.Fasp.Peer, :to_fasp, [row], fallback_return: nil) do
-      case Fasp.Media.Client.store(peer, ap_id, Enum.map(rows, & &1.path)) do
+      case maybe_apply(Fasp.Media.Client, :store, [peer, ap_id, Enum.map(rows, & &1.path)],
+             fallback_return: {:error, :no_media_provider}
+           ) do
         {:ok, answered} ->
           record_holds(peer_id, rows, answered)
           :ok

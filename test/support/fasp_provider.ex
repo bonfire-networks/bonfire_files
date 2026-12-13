@@ -16,19 +16,23 @@ defmodule Bonfire.Files.TestFaspProvider do
 
   @doc "Registers the pretend provider (the peer is its stored `Fasp.Peer`; `peer.local_id` is the AP Peer's id) and lets the test reach its host. Returns `%{peer: peer, key: key}`, the provider's own signing key being `key`."
   def register!(base \\ @base) do
-    key = Fasp.Keys.generate()
+    # fasp_ex and bonfire_fasp are optional: no struct literal nor alias of theirs here, so this compiles without them
+    keys = Fasp.Keys
+    key = keys.generate()
 
     {:ok, peer} =
-      Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
-        role: :client,
-        base_url: base,
-        local_id: Fasp.Keys.generate_id(),
-        remote_id: "our-id-at-the-fasp",
-        private_key: Fasp.Keys.generate(),
-        remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
-        capabilities: [%{"id" => "rms", "version" => "0.1"}],
-        state: :registered
-      })
+      Bonfire.Fasp.Adapter.insert_peer(
+        struct(Fasp.Peer, %{
+          role: :client,
+          base_url: base,
+          local_id: keys.generate_id(),
+          remote_id: "our-id-at-the-fasp",
+          private_key: keys.generate(),
+          remote_public_key: {:ed_pub, :ed25519, elem(key, 2)},
+          capabilities: [%{"id" => "rms", "version" => "0.1"}],
+          state: :registered
+        })
+      )
 
     host = "#{URI.parse(base).host}:443"
     Process.put(:ssrf_allow_hosts, Enum.uniq([host | Process.get(:ssrf_allow_hosts, [])]))
