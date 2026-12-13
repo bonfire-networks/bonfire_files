@@ -6,7 +6,8 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
   Excluded by default (tag `:live_fasp`). Run with `just test-fasp-live extensions/bonfire_files/test/live`, which needs:
 
     * `FASP_LIVE_URL`: where rms_fasp listens, eg. `http://localhost:3000`
-    * `FASP_LIVE_RUNNER`: a shell command prefix that runs a Ruby snippet in the rms_fasp app, as `$FASP_LIVE_RUNNER '<ruby>'`, eg. `bin/rails runner` of a host-run rms_fasp. Each test uses it to remove the provider's servers of this instance's base URL (and delete the ones it registered, by id), and to set its registration mode.
+    * `RMS_FASP_DIR`: the clone of rms_fasp. Each test removes the provider's servers of this instance's base URL and sets its registration mode, and deletes the ones it registered (by id), through the commands of the clone's untracked `bin/local` (`remove-servers`, `remove-servers-by-id`, `open-registration`)
+    * `FASP_LIVE_RUNNER`: a shell command prefix that runs a Ruby snippet in the rms_fasp app, as `$FASP_LIVE_RUNNER '<ruby>'`. Only one test helper uses it, the diagnostic that asks the provider for an object with its own signed fetch (it calls a private method of the provider: a one-off, not a fixed operation)
 
   rms_fasp has to accept the registration POST without a CSRF token (a local overlay, not stock), and to be able to reach `localhost:4000`.
 
@@ -29,18 +30,16 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
 
   setup do
     url = System.fetch_env!("FASP_LIVE_URL")
-    runner = System.fetch_env!("FASP_LIVE_RUNNER")
-
     %URI{host: host, port: port} = URI.parse(url)
     Process.put(:ssrf_allow_hosts, ["#{host}:#{port}"])
 
     # only the servers of this instance's client base URL, and their stored media: a dev instance registered at the same provider under another base URL keeps its server
-    reset_provider!(runner)
+    reset_provider!()
 
     # the provider forgot our servers above, so a peer of ours left from an earlier run (it is signed for a registration that no longer exists) would only be answered with 401
-    Bonfire.Fasp.repo().delete_all(
-      from(p in Bonfire.Fasp.Peer, where: like(p.base_url, ^"#{url}%"))
-    )
+    for row <- Bonfire.Fasp.repo().all(Bonfire.Fasp.Client.PeerProvider),
+        String.starts_with?(to_string(Bonfire.Fasp.Peer.base_url(row)), url),
+        do: Bonfire.Fasp.repo().delete(row)
 
     Bonfire.Common.Cache.remove_group(:lists)
 
@@ -53,14 +52,12 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
       local_ids = Enum.map(registered, &elem(&1, 0))
 
       Bonfire.Fasp.repo().delete_all(
-        from(p in Bonfire.Fasp.Peer, where: p.local_id in ^local_ids)
+        from(p in Bonfire.Fasp.Client.PeerProvider, where: p.id in ^local_ids)
       )
 
       # by the id the provider gave each of them, as the base URL may be shared
-      forget_provider_servers!(
-        runner,
-        "id: [#{registered |> Enum.map(&elem(&1, 1)) |> Enum.join(", ")}]"
-      )
+      if registered != [],
+        do: provider!("remove-servers-by-id", Enum.map(registered, &elem(&1, 1)))
 
       Bonfire.Common.Cache.remove_group(:lists)
     end)
@@ -68,21 +65,15 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     {:ok, url: url, ids: ids}
   end
 
-  # the provider's servers that match `conditions` (the Ruby arguments of `FaspBase::Server.where`), with the storage requests that reference them
-  defp forget_provider_servers!(runner, conditions) do
-    ruby =
-      ~s|scope = FaspBase::Server.where(#{conditions}); StorageRequest.where(fasp_base_server_id: scope.select(:id)).destroy_all; scope.destroy_all|
-
-    assert {_, 0} = System.cmd("bash", ["-c", "#{runner} '#{ruby}'"], stderr_to_stdout: true)
+  # a fixed operation on the provider: a command of the untracked `bin/local` of the rms_fasp clone (`RMS_FASP_DIR`), see its header
+  defp provider!(command, args) do
+    bin = Path.join(System.fetch_env!("RMS_FASP_DIR"), "bin/local")
+    assert {_, 0} = System.cmd(bin, [command | args], stderr_to_stdout: true)
   end
 
-  defp reset_provider!(runner) do
-    forget_provider_servers!(runner, ~s|base_url: "#{Adapter.base_url(:client)}"|)
-
-    ruby =
-      ~s|FaspBase::Setting.find_or_initialize_by(name: "registration").update!(value: "automatic")|
-
-    assert {_, 0} = System.cmd("bash", ["-c", "#{runner} '#{ruby}'"], stderr_to_stdout: true)
+  defp reset_provider!() do
+    provider!("remove-servers", [Adapter.base_url(:client)])
+    provider!("open-registration", [])
   end
 
   defp registered_peer!(url, ids) do
@@ -90,7 +81,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
              Client.add_provider(url, @opts)
 
     Agent.update(ids, &[{peer.local_id, peer.remote_id} | &1])
-    Adapter.get_peer_by_local_id(peer.local_id)
+    Adapter.get_peer_by_local_id(peer.local_id, :client)
   end
 
   defp activated_peer!(url, ids) do
@@ -99,7 +90,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
              Client.add_provider_with_capability(url, "rms", @opts)
 
     Agent.update(ids, &[{peer.local_id, peer.remote_id} | &1])
-    Adapter.get_peer_by_local_id(peer.local_id)
+    Adapter.get_peer_by_local_id(peer.local_id, :client)
   end
 
   # a real post, by a new user, with an uploaded image (as `Bonfire.Social.Fake.post_with_media/3` does, with the boundary given). Returns the AP object's id, and the URL of the image that the object carries (the provider only stores a file whose URL is in the object it fetches, so a store that ends `:ok` shows they are the same)
@@ -184,7 +175,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
   test "enabling rms makes the provider one that stores", %{url: url, ids: ids} do
     peer = activated_peer!(url, ids)
 
-    assert peer.local_id in Enum.map(Client.peers_with_capability("rms"), & &1.local_id)
+    assert peer.local_id in Enum.map(Client.peers_with_capability("rms"), & &1.id)
   end
 
   test "registering and enabling again reuses the peer, and an unknown capability is refused",
@@ -200,7 +191,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
              Client.add_provider_with_capability(url, "no_such_capability", @opts)
 
     assert {:ok, peers} = Client.list_peers(@opts)
-    assert [^local_id] = peers |> Enum.map(& &1.local_id) |> Enum.filter(&(&1 == local_id))
+    assert [^local_id] = peers |> Enum.map(& &1.id) |> Enum.filter(&(&1 == local_id))
   end
 
   test "features: the content types and the image representation, with the older key's warning",
@@ -261,6 +252,152 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert log =~ ~s(older key "originalURL")
     # rms_fasp sends the id as a JSON number, the client reads it as a string (Q454 a)
     assert log =~ "integer"
+  end
+
+  # rms_fasp's public URL of a stored media. This is its current, older-draft path (`<fasp base>/rms/<namespace>/<id>.<ext>?sig=...`, with the signature as a query parameter); the spec's differs (`/rms/v0/p/:namespace/:id/:sig.:ext`, https://github.com/mastodon/rms_fasp/issues/41).
+  # TODO: remove this commented builder of main's path once nothing needs it for comparison: the client's `Fasp.Media.PublicUrl.build/4` (the path of rms_fasp #22) replaced it
+  # defp public_media_url(peer, provider_url, namespace, media_id, ext, opts \\ []) do
+  #   unsigned = "#{String.trim_trailing(provider_url, "/")}/fasp/rms/#{namespace}/#{media_id}.#{ext}"
+  #   digest = :crypto.hash(:sha256, unsigned) |> Base.encode64()
+  #   sig = :public_key.sign(digest, :none, peer.private_key) |> Base.encode64()
+  #   sig = if opts[:tamper], do: String.reverse(sig), else: sig
+  #
+  #   unsigned <> "?sig=" <> URI.encode_www_form(sig)
+  # end
+
+  # the client's builder; `tamper: true` changes the signature's first character, so it is still valid Base64 but not ours (a reversed one is not Base64 and the provider answers 500, not 404)
+  defp public_media_url(peer, namespace, media_id, ext, opts \\ []) do
+    url = Fasp.Media.PublicUrl.build(peer, namespace, media_id, ext)
+
+    if opts[:tamper],
+      do:
+        Regex.replace(~r{(/p/[^/]+/[^/]+/)([^/.]+)}, url, fn _, prefix, sig ->
+          <<first::binary-size(1), rest::binary>> = sig
+          prefix <> if(first == "A", do: "B", else: "A") <> rest
+        end),
+      else: url
+  end
+
+  test "a stored media loads through imgproxy as png and as webp, and a tampered signature is refused",
+       %{url: url, ids: ids} do
+    peer = activated_peer!(url, ids)
+    {object_id, image} = post_with_image!("public")
+    id = store!(peer, object_id, image)
+    media = wait_for_media!(peer, id)
+    assert %{status: :ok} = media
+    assert {:ok, namespace} = Media.namespace(peer)
+
+    # no redirect followed here: the provider answers 302 to imgproxy
+    png_url = public_media_url(peer, namespace, id, "png")
+    assert %{status: 302} = redirected = Req.get!(png_url, redirect: false, retry: false)
+    [location] = Req.Response.get_header(redirected, "location")
+    assert %URI{host: imgproxy_host, port: imgproxy_port} = URI.parse(location)
+    assert {imgproxy_host, imgproxy_port} != {URI.parse(url).host, URI.parse(url).port}
+
+    # imgproxy serves the image, as png
+    assert %{status: 200, body: png} =
+             png_response = Req.get!(location, decode_body: false, retry: false)
+
+    assert ["image/png" <> _] = Req.Response.get_header(png_response, "content-type")
+
+    # the output format is the extension
+    webp_url = public_media_url(peer, namespace, id, "webp")
+    assert %{status: 302} = webp_redirect = Req.get!(webp_url, redirect: false, retry: false)
+    [webp_location] = Req.Response.get_header(webp_redirect, "location")
+
+    assert %{status: 200, body: webp} =
+             webp_response = Req.get!(webp_location, decode_body: false, retry: false)
+
+    assert ["image/webp" <> _] = Req.Response.get_header(webp_response, "content-type")
+
+    # control: a signature that is not ours is refused
+    assert %{status: 404} =
+             Req.get!(public_media_url(peer, namespace, id, "png", tamper: true),
+               redirect: false,
+               retry: false
+             )
+
+    # imgproxy re-encodes the image, so its bytes differ from the stored file's (`content_length`): the decoded image is what compares, 150x150 for the fixture upload
+    for body <- [png, webp] do
+      assert {:ok, image} = Image.from_binary(body)
+      assert {150, 150} = {Image.width(image), Image.height(image)}
+    end
+  end
+
+  # What ingest does for a remote post's attachment, against the real provider: a link row to the image (made as an incoming attachment is), given to `RemoteMedia.queue/2` with the public post's AP id. The provider has to fetch the object and the image from this instance, so they are those of a real local post: a remote post's could not be fetched. This test server runs Oban inline (`FEDERATE=yes`), so the store job runs as it is enqueued.
+  test "a public post's image link is stored by the provider through the store job, and the hold ends ok at the provider",
+       %{url: url, ids: ids} do
+    alias Bonfire.Files.{Hold, RemoteMedia, RemoteMediaPresets}
+
+    peer = activated_peer!(url, ids)
+    {object_id, image} = post_with_image!("public")
+
+    Bonfire.Common.Config.put([RemoteMediaPresets, :values], %{public_image: :fasp_cache})
+
+    on_exit(fn ->
+      Bonfire.Common.Config.put([RemoteMediaPresets, :values], %{})
+      Bonfire.Common.Cache.remove_group(:lists)
+    end)
+
+    # the row `save_url_as_media/4` makes (see `Bonfire.Files.upload_or_add_url/5`); that function would find the local post's own stored row for this URL (it is a local upload's), so the link row is made as it does, by `Media.insert/4`
+    me = fake_user!()
+
+    assert {:ok, row} =
+             Bonfire.Files.Media.insert(
+               me,
+               image,
+               %{size: 0, media_type: "image/png"},
+               %{media_type: "image/png", client_name: "rms live", url: image}
+             )
+
+    assert RemoteMedia.needs_file?(row)
+    assert [_job] = RemoteMedia.queue([row], scope: :public, ap_id: object_id)
+
+    assert [%Hold{} = hold] =
+             Bonfire.Common.Config.repo().all(from(h in Hold, where: h.id == ^row.id))
+
+    assert hold.peer_id == peer.local_id
+    assert hold.status == :enqueued
+    assert is_binary(hold.request_id)
+
+    # the row is not filled here: the provider stores the file
+    assert {:ok, %{file: nil}} = Bonfire.Files.Media.one(id: row.id)
+
+    assert %{status: :ok, content_type: "image/png", original_url: ^image} =
+             wait_for_media!(peer, hold.request_id)
+
+    # the row's `/files/redir` URL on the test server: the on-demand check finds the hold ok and redirects to the provider's signed URL
+    Bonfire.Common.Config.put([:bonfire_files, :redir_storages], %{"remote" => :lookup})
+    on_exit(fn -> Bonfire.Common.Config.put([:bonfire_files, :redir_storages], %{}) end)
+
+    redir =
+      "#{Bonfire.Common.URIs.base_url()}/files/redir/remote/data/uploads/#{me.id}/images/#{row.id}.png"
+
+    assert %{status: 302} = redirected = Req.get!(redir, redirect: false, retry: false)
+    [location] = Req.Response.get_header(redirected, "location")
+    assert {:ok, namespace} = Media.namespace(peer)
+    assert location == public_media_url(peer, namespace, hold.request_id, "png")
+
+    assert %Hold{status: :ok, request_id: request_id} =
+             Bonfire.Common.Config.repo().get_by(Hold, id: row.id, peer_id: hold.peer_id)
+
+    locator_id = "#{hold.peer_id}/#{request_id}"
+
+    assert {:ok, %{file: %Entrepot.Locator{id: ^locator_id}}} =
+             Bonfire.Files.Media.one(id: row.id)
+
+    # the provider's URL loads: 302 to imgproxy, which serves the image (the fixture upload is 150 wide, so no size is asked for)
+    assert %{status: 302} = provider_redirect = Req.get!(location, redirect: false, retry: false)
+    [imgproxy] = Req.Response.get_header(provider_redirect, "location")
+    assert %{status: 200} = served = Req.get!(imgproxy, decode_body: false, retry: false)
+    assert ["image/png" <> _] = Req.Response.get_header(served, "content-type")
+
+    # control: a signature that is not ours is refused
+    assert %{status: 404} =
+             Req.get!(public_media_url(peer, namespace, hold.request_id, "png", tamper: true),
+               redirect: false,
+               retry: false
+             )
   end
 
   test "media of a post that is not public is rejected", %{url: url, ids: ids} do

@@ -24,8 +24,9 @@ defmodule Bonfire.Files.FaspProviderForTest do
     {:ok, peer} =
       Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
         role: :client,
-        base_url: "https://fasp.example.com/fasp",
-        local_id: Fasp.Keys.generate_id(),
+        # one host for each FASP: a server is one row
+        base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
+        local_id: "replaced by the id of the AP Peer",
         remote_id: "our-id-at-the-fasp",
         private_key: Fasp.Keys.generate(),
         remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
@@ -33,7 +34,7 @@ defmodule Bonfire.Files.FaspProviderForTest do
         state: :registered
       })
 
-    Bonfire.Fasp.repo().get_by!(Bonfire.Fasp.Peer, local_id: peer.local_id)
+    Bonfire.Fasp.Peer.get(peer.local_id, :client)
     |> Ecto.Changeset.change(inserted_at: inserted_at)
     |> Bonfire.Fasp.repo().update!()
 
@@ -51,6 +52,13 @@ defmodule Bonfire.Files.FaspProviderForTest do
       case Process.get({:content_types, peer.local_id}) do
         :error ->
           {:error, :unavailable}
+
+        :timeout ->
+          {:error, :timeout}
+
+        # what the signed call returns when the provider answers 401 with no signature: it has no record of us
+        :unauthorized ->
+          {:error, {:unsigned_response, 401}}
 
         nil ->
           {:ok, %{content_security_policy_hosts: [], content_types: [], representations: []}}
@@ -70,7 +78,10 @@ defmodule Bonfire.Files.FaspProviderForTest do
     )
   end
 
-  defp provider_for(type), do: with(%{local_id: id} <- FilesFasp.provider_for(type), do: id)
+  # the id of the row `provider_for/1` gives (the AP Peer's id, which is the `local_id` of the FASP)
+  defp provider_for(type) do
+    with %Bonfire.Fasp.Client.PeerProvider{id: id} <- FilesFasp.provider_for(type), do: id
+  end
 
   @old ~U[2026-01-01 00:00:00.000000Z]
   @new ~U[2026-02-01 00:00:00.000000Z]
@@ -116,6 +127,47 @@ defmodule Bonfire.Files.FaspProviderForTest do
 
     {:ok, _} = order!([unreadable, listing])
     assert unreadable.local_id == provider_for("image/png")
+  end
+
+  test "a provider that answers 401 to features is skipped, and marked as one that does not know us" do
+    stale = fasp!(:unauthorized, @new)
+    healthy = fasp!(["image/png"], @old)
+
+    # the stale one is newer, so it would be first
+    assert healthy.local_id == provider_for("image/png")
+
+    assert %Fasp.Peer{state: :unrecognised} =
+             Bonfire.Fasp.Adapter.get_peer_by_local_id(stale.local_id, :client)
+
+    assert %Fasp.Peer{state: :registered} =
+             Bonfire.Fasp.Adapter.get_peer_by_local_id(healthy.local_id, :client)
+
+    # still skipped once the 401 is known
+    assert healthy.local_id == provider_for("image/png")
+    assert nil == provider_for("video/mp4")
+  end
+
+  test "a provider that is the only one and answers 401 gives no provider" do
+    fasp!(:unauthorized, @old)
+    assert nil == provider_for("image/png")
+    assert nil == provider_for("image/png")
+  end
+
+  test "a provider whose features call times out is still picked for any type, and stays registered" do
+    peer = fasp!(:timeout, @old)
+    assert peer.local_id == provider_for("image/png")
+    assert peer.local_id == provider_for("video/mp4")
+
+    assert %Fasp.Peer{state: :registered} =
+             Bonfire.Fasp.Adapter.get_peer_by_local_id(peer.local_id, :client)
+  end
+
+  test "supports_kind? does not count a provider that answers 401, and counts one that times out" do
+    fasp!(:unauthorized, @old)
+    refute FilesFasp.supports_kind?(:image)
+
+    fasp!(:timeout, @new)
+    assert FilesFasp.supports_kind?(:image)
   end
 
   test "a provider that lists no content types is picked for any type" do

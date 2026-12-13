@@ -1057,6 +1057,8 @@ defmodule Bonfire.Files do
   - `{:alias, "local"}` (or `"s3"`): the same as that storage, no lookup (eg. once those files are stored here, at those paths).
 
   A path with a `..` segment gives nil.
+
+  The `:lookup` answer for a link to a remote file that a media provider was asked to store is, besides a URL, `{:temporary, url}` (the URL is only for now: the provider has not got the media yet and the kind's `fallback_<kind>` knob says `:origin`, or the provider's URL can't be built) or `:preparing` (the knob says `:local_cache`, so there is no URL to give yet). The controller answers those with a short cache, and `:preparing` with a placeholder image.
   """
   def redir_url(path, storage) when is_binary(path) do
     cond do
@@ -1090,23 +1092,85 @@ defmodule Bonfire.Files do
   end
 
   # what a configured `/files/redir` storage key stands for (see `redir_url/2`), or nil
-  defp redir_storage_kind(name) when is_binary(name), do: redir_storages()[name]
+  # `remote`, a lookup by the media's id, is there without config: it is the storage that pages link a pending remote file to (see `Bonfire.Files.RemoteMedia.pending_link_url/1`); a configured `remote` key replaces it
+  defp redir_storage_kind(name) when is_binary(name),
+    do: redir_storages()[name] || if(name == "remote", do: :lookup)
 
   defp redir_storage_kind(_), do: nil
 
+  # the answer is cached for a time that depends on the answer (a hold still `:enqueued` is asked again soon), which `Cache.maybe_apply_cached/3` can't do: it takes `expire:` before the call. The answer is wrapped, so a cached `nil` (no such media) is told from a miss
   defp cached_lookup_redir_url(path) do
     media_id = path |> Path.basename() |> Path.rootname()
+    key = "redir_lookup:#{media_id}"
 
-    Bonfire.Common.Cache.maybe_apply_cached(
-      &lookup_redir_url/1,
-      [media_id],
-      cache_key: "redir_lookup:#{media_id}",
-      expire: url_cache_ttl()
-    )
+    case Bonfire.Common.Cache.get(key) do
+      {:ok, {:redir, answer}} ->
+        answer
+
+      _ ->
+        answer = lookup_redir_url(media_id)
+        Bonfire.Common.Cache.put(key, {:redir, answer}, expire: redir_answer_ttl(answer))
+        answer
+    end
+  end
+
+  defp redir_answer_ttl({:temporary, _url}), do: url_cache_ttl_enqueued()
+  defp redir_answer_ttl(:preparing), do: url_cache_ttl_enqueued()
+  defp redir_answer_ttl(_), do: url_cache_ttl()
+
+  @doc "How long, in milliseconds, a `/files/redir` answer that is only for now is kept (the config `[:bonfire_files, :url_cache_ttl_enqueued]`, 1 minute by default): the answer for a media whose provider has not got it yet, and the origin when the provider's URL can't be built. It is also the `max-age` a client may keep it (in seconds)."
+  def url_cache_ttl_enqueued,
+    do: Config.get([:bonfire_files, :url_cache_ttl_enqueued], to_timeout(minute: 1))
+
+  @doc "The seconds a client is told to wait before asking again for a media a provider is still preparing (the config `[:bonfire_files, :placeholder_retry_after]`, 30 by default)."
+  def placeholder_retry_after,
+    do: Config.get([:bonfire_files, :placeholder_retry_after], 30)
+
+  # a row that a provider was asked to store: asks the provider (once per cache time) while the hold is `:enqueued`. Never the origin while the provider may still get it, unless the kind's `fallback_<kind>` knob says `:origin`
+  defp hotlink_redir_answer(%Media{id: media_id} = media, origin_url) do
+    case Bonfire.Files.Fasp.hold_for(media_id) do
+      %Bonfire.Files.Hold{} = hold ->
+        {:ok, hold} = Bonfire.Files.Fasp.check_hold(hold)
+
+        case hold.status do
+          :ok -> provider_redir_answer(media_id, origin_url)
+          :rejected -> origin_url
+          :enqueued -> enqueued_redir_answer(media, origin_url)
+        end
+
+      _ ->
+        origin_url
+    end
+  end
+
+  defp provider_redir_answer(media_id, origin_url) do
+    with {:ok, %Media{file: %Entrepot.Locator{}} = media} <- Media.one(id: media_id),
+         url when is_binary(url) <- remote_url(nil, media) do
+      url
+    else
+      # the provider's URL can't be built now (eg. its namespace): the origin, for a short time
+      _ -> {:temporary, origin_url}
+    end
+  end
+
+  defp enqueued_redir_answer(media, origin_url) do
+    case Bonfire.Files.RemoteMediaPresets.fallback(media) do
+      :local_cache -> :preparing
+      _ -> {:temporary, origin_url}
+    end
   end
 
   defp lookup_redir_url(media_id) do
     case Needle.UID.valid?(media_id) && Media.one(id: media_id) do
+      # held by a media provider: its file's URL is the provider's, whatever the origin `path` is
+      {:ok, %Media{file: %Entrepot.Locator{storage: storage}} = media}
+      when storage in [Bonfire.Files.FaspStorage, "Elixir.Bonfire.Files.FaspStorage"] ->
+        remote_url(nil, media)
+
+      # a link to its origin with a provider hold: the hold decides
+      {:ok, %Media{file: nil, path: "http" <> _ = url} = media} ->
+        hotlink_redir_answer(media, url)
+
       {:ok, %Media{path: "http" <> _ = url}} ->
         url
 
@@ -1246,6 +1310,10 @@ defmodule Bonfire.Files do
     end
   end
 
+  # the provider's URL never expires and needs no refresh through us, so it is the permanent URL too (`/files/redir/<storage>/<id>` has no media to find from the id alone)
+  def maybe_apply_or_redirect_entrepot(Bonfire.Files.FaspStorage = storage, :url, id, opts),
+    do: Utils.maybe_apply(storage, :url, [id, opts])
+
   def maybe_apply_or_redirect_entrepot(storage, :url, version_or_id, opts) do
     if opts[:permanent] do
       # if we are federating or otherwise publishing or storing a URL, we use a Bonfire URL that can generate and redirect to freshly signed S3 URLs
@@ -1321,11 +1389,28 @@ defmodule Bonfire.Files do
     full_url(module, media, version, Keyword.put(opts, :permanent, true))
   end
 
+  @doc """
+  The URL of the origin a received `media` came from, when a media provider holds its file (its file is in `Bonfire.Files.FaspStorage`), else `nil`.
+
+  What we show of such a row is the provider's URL (`remote_url/4`), but what we federate or place in a body keeps the origin's, so the provider's URL is not handed to other servers. Used by `ap_publish_activity/1`, `stored_versions_list/1`, `ap_publish_link/1` and `inline_url/1`.
+
+  Limits: it looks at the row only (no query), so it needs `file` loaded; a row with no `http` path has no origin and gives `nil`. Alternative: `permanent_url/4` for the URL of a file that is ours.
+  """
+  def origin_url_if_held(%{
+        path: "http" <> _ = url,
+        file: %Entrepot.Locator{storage: storage}
+      })
+      when storage in [Bonfire.Files.FaspStorage, "Elixir.Bonfire.Files.FaspStorage"],
+      do: url
+
+  def origin_url_if_held(_), do: nil
+
   @doc "The URL that places `media` in a body (see `Bonfire.Files.InlineMedia`): for an upload, its `permanent_url/4`, the same URL its `attachment` federates with; for remote media or a link, its own URL."
   def inline_url(%{media: %Media{} = media}), do: inline_url(media)
 
   # a file in a storage of ours (or a configured one, see `redir_url/2`, eg. an imported site's still on that site): its `/files/redir` URL, even while its `path` is elsewhere
-  def inline_url(%Media{file: %Entrepot.Locator{}} = media), do: permanent_url(nil, media)
+  def inline_url(%Media{file: %Entrepot.Locator{}} = media),
+    do: origin_url_if_held(media) || permanent_url(nil, media)
 
   def inline_url(%Media{path: "http" <> _ = url}), do: url
   def inline_url(%Media{} = media), do: permanent_url(nil, media)
@@ -1776,7 +1861,7 @@ defmodule Bonfire.Files do
     %{
       "type" => "Image",
       "mediaType" => media.media_type,
-      "url" => permanent_url(Bonfire.Files.ImageUploader, media),
+      "url" => origin_url_if_held(media) || permanent_url(Bonfire.Files.ImageUploader, media),
       "name" => Media.media_alt(media),
       "blurhash" => Bonfire.Files.Blurred.blurhash_cached(media)
     }
@@ -1790,7 +1875,7 @@ defmodule Bonfire.Files do
     %{
       "type" => "Audio",
       "mediaType" => media.media_type,
-      "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
+      "url" => origin_url_if_held(media) || permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
     |> maybe_put_size(media)
@@ -1800,7 +1885,7 @@ defmodule Bonfire.Files do
     %{
       "type" => "Video",
       "mediaType" => media.media_type,
-      "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
+      "url" => origin_url_if_held(media) || permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
     |> maybe_put_size(media)
@@ -1816,7 +1901,7 @@ defmodule Bonfire.Files do
     %{
       "type" => "Document",
       "mediaType" => media.media_type,
-      "url" => permanent_url(Bonfire.Files.DocumentUploader, media),
+      "url" => origin_url_if_held(media) || permanent_url(Bonfire.Files.DocumentUploader, media),
       "name" => Media.media_alt(media)
     }
     |> maybe_put_size(media)
@@ -1828,14 +1913,14 @@ defmodule Bonfire.Files do
   end
 
   @doc """
-  The stored sizes of an image, for a list of `url`s of an attachment (sending several sizes): `%{url, media_type, width, height, size}` of the row's own file, then of each version file listed in its locator (`max`, any extra size), largest first. A version that is the row's own file (a `max` of a small upload) is listed once, and the versions another definition added (`<definition>:<version>`) are listed when that definition is a fit one (a post image or emoji: the whole picture resized) and not when it is a crop one (an icon or banner cut). An entry with the same URL as another is listed once. Limits: a crop version is never listed, even where its size would suit a receiver; the row's own entry has the URL of the post image's file once the row has one, so the list then leaves out the row's own default file when it is not the post image (a banner used as a post image); and an entry has no size where the row records none (media from before it did).
+  The stored sizes of an image, for a list of `url`s of an attachment (sending several sizes): `%{url, media_type, width, height, size}` of the row's own file, then of each version file listed in its locator (`max`, any extra size), largest first. A version that is the row's own file (a `max` of a small upload) is listed once, and the versions another definition added (`<definition>:<version>`) are listed when that definition is a fit one (a post image or emoji: the whole picture resized) and not when it is a crop one (an icon or banner cut). An entry with the same URL as another is listed once. Limits: a crop version is never listed, even where its size would suit a receiver; the row's own entry is the file of the definition the row was made for, so a banner used as a post image lists both its own file and the post image's file, while `ap_publish_activity/1` sends only the post image's; and an entry has no size where the row records none (media from before it did).
 
-  The row's own entry is what `ap_publish_activity/1` sends today; the others are read from the locator, so nothing is queried.
+  The others are read from the locator, so nothing is queried.
   """
   def stored_versions_list(%Media{file: %Entrepot.Locator{} = locator} = media) do
     own =
       %{
-        "url" => permanent_url(Bonfire.Files.ImageUploader, media),
+        "url" => origin_url_if_held(media) || permanent_url(media_module(media), media),
         "mediaType" => media.media_type
       }
       |> maybe_put_size(media)
@@ -1863,7 +1948,7 @@ defmodule Bonfire.Files do
         }
       end
 
-    # `own` is the post image's file once the row has one (see `ap_publish_activity/1`), and the version's own entry has that file's size, so it wins on the same URL
+    # on the same URL the version's entry wins (it has that file's own size)
     (others ++ [own])
     |> Enum.uniq_by(& &1.url)
     |> Enum.sort_by(&(-((&1.width || 0) * (&1.height || 0))))
@@ -1915,7 +2000,7 @@ defmodule Bonfire.Files do
   end
 
   def ap_publish_link(%Media{} = media) do
-    case Common.Media.media_url(media) do
+    case origin_url_if_held(media) || Common.Media.media_url(media) do
       "http" <> _ = url ->
         %{
           "type" => "Link",

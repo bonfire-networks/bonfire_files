@@ -34,12 +34,44 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
 
   defp row(media_type), do: %Media{media_type: media_type, path: "https://other.local/a"}
 
+  defp row(media_type, size),
+    do: %Media{media_type: media_type, path: "https://other.local/a", metadata: %{"size" => size}}
+
+  # the knobs of a scope and a kind: the fallback and max size knobs have no scope
+  defp scope_kind_knobs(knobs_or_map) when is_map(knobs_or_map),
+    do: Map.take(knobs_or_map, scope_kind_knobs(Map.keys(knobs_or_map)))
+
+  defp scope_kind_knobs(knobs),
+    do:
+      Enum.filter(
+        knobs,
+        &(Atom.to_string(&1) |> String.starts_with?(~w(direct_ non_public_ public_)))
+      )
+
   describe "knobs and baseline" do
     test "there is a knob per scope and kind" do
-      assert RemoteMediaPresets.knobs() |> Enum.sort() ==
+      assert scope_kind_knobs(RemoteMediaPresets.knobs()) |> Enum.sort() ==
                for(scope <- @scopes, kind <- @kinds, do: :"#{scope}_#{kind}") |> Enum.sort()
 
-      assert length(RemoteMediaPresets.knobs()) == 12
+      assert length(scope_kind_knobs(RemoteMediaPresets.knobs())) == 12
+    end
+
+    test "there is also a fallback knob and a max size knob per kind, with no scope" do
+      assert (RemoteMediaPresets.knobs() -- scope_kind_knobs(RemoteMediaPresets.knobs()))
+             |> Enum.sort() ==
+               for(prefix <- [:fallback, :max_size], kind <- @kinds, do: :"#{prefix}_#{kind}")
+               |> Enum.sort()
+
+      assert length(RemoteMediaPresets.knobs()) == 20
+    end
+
+    test "the baseline falls back to a local copy and sets no size limit" do
+      baseline = RemoteMediaPresets.baseline()
+
+      for kind <- @kinds do
+        assert baseline[:"fallback_#{kind}"] == :local_cache
+        assert baseline[:"max_size_#{kind}"] == :none
+      end
     end
 
     test "private media is cached here and public media is loaded from its origin (no FASP supports any yet)" do
@@ -77,6 +109,25 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       assert is_nil(RemoteMediaPresets.normalize_value(:public_image, nil))
       assert is_nil(RemoteMediaPresets.normalize_value(:public_image, 3))
     end
+
+    test "a fallback knob takes :local_cache or :origin, as an atom or a string, and nothing else" do
+      assert RemoteMediaPresets.normalize_value(:fallback_image, :local_cache) == :local_cache
+      assert RemoteMediaPresets.normalize_value(:fallback_image, "origin") == :origin
+      assert is_nil(RemoteMediaPresets.normalize_value(:fallback_image, :fasp_cache))
+      assert is_nil(RemoteMediaPresets.normalize_value(:fallback_image, "nope"))
+      assert is_nil(RemoteMediaPresets.normalize_value(:fallback_image, 3))
+    end
+
+    test "a max size knob takes a number of bytes above 0, or none, as a number or a string, and nothing else" do
+      assert RemoteMediaPresets.normalize_value(:max_size_image, 3) == 3
+      assert RemoteMediaPresets.normalize_value(:max_size_image, "3") == 3
+      assert RemoteMediaPresets.normalize_value(:max_size_image, :none) == :none
+      assert RemoteMediaPresets.normalize_value(:max_size_image, "none") == :none
+      assert is_nil(RemoteMediaPresets.normalize_value(:max_size_image, 0))
+      assert is_nil(RemoteMediaPresets.normalize_value(:max_size_image, -1))
+      assert is_nil(RemoteMediaPresets.normalize_value(:max_size_image, 1.5))
+      assert is_nil(RemoteMediaPresets.normalize_value(:max_size_image, "abc"))
+    end
   end
 
   describe "presets" do
@@ -90,7 +141,18 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
     end
 
     test ":origin loads everything from where it was posted" do
-      assert effective(:origin) |> Map.values() |> Enum.uniq() == [:origin]
+      assert effective(:origin) |> scope_kind_knobs() |> Map.values() |> Enum.uniq() == [:origin]
+    end
+
+    test "no preset changes the fallback and max size knobs" do
+      for preset <- [:default, :origin, :private, :all] do
+        effective = effective(preset)
+
+        for kind <- @kinds do
+          assert effective[:"fallback_#{kind}"] == :local_cache
+          assert effective[:"max_size_#{kind}"] == :none
+        end
+      end
     end
 
     test ":private keeps private media here and loads public media from its origin, FASP or not" do
@@ -105,7 +167,9 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
     end
 
     test ":all keeps a copy of everything" do
-      assert effective(:all) |> Map.values() |> Enum.uniq() == [:local_cache]
+      assert effective(:all) |> scope_kind_knobs() |> Map.values() |> Enum.uniq() == [
+               :local_cache
+             ]
     end
 
     test ":custom is the stored values only" do
@@ -145,15 +209,14 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
                preset =
                ConfigSettingsRegistry.declaration([:bonfire_files, RemoteMediaPresets, :preset])
 
-      # `custom` is not offered: the page has no control for the per-kind values yet, and with none stored it loads everything from its origin
-      assert preset[:type] == {:enum, ~w(default origin private all)}
+      assert preset[:type] == {:enum, ~w(default origin private all custom)}
       assert preset[:scopes] == [:instance]
       assert is_binary(preset[:name])
 
       # each choice of the dropdown has its own text, not the stored value
       labels = preset[:labels]
       assert is_map(labels)
-      assert Map.keys(labels) |> Enum.sort() == ~w(all default origin private)
+      assert Map.keys(labels) |> Enum.sort() == ~w(all custom default origin private)
 
       for {value, label} <- labels do
         assert is_binary(label) and label != "" and label != value
@@ -174,7 +237,7 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
                  skip_boundary_check: true
                )
 
-      assert {:error, _} =
+      assert {:ok, _} =
                Settings.put([RemoteMediaPresets, :preset], "custom",
                  scope: :instance,
                  skip_boundary_check: true
@@ -257,8 +320,9 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       {:ok, peer} =
         Bonfire.Fasp.Adapter.insert_peer(%Fasp.Peer{
           role: :client,
-          base_url: "https://fasp.example.com/fasp",
-          local_id: Fasp.Keys.generate_id(),
+          # one host for each FASP: a server is one row
+          base_url: "https://fasp#{System.unique_integer([:positive])}.example.com/fasp",
+          local_id: "replaced by the id of the AP Peer",
           remote_id: "our-id-at-the-fasp",
           private_key: Fasp.Keys.generate(),
           remote_public_key: {:ed_pub, :ed25519, elem(Fasp.Keys.generate(), 2)},
@@ -297,6 +361,114 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
 
       assert RemoteMediaPresets.decision(:direct, row("image/png")) == :local_cache
       assert RemoteMediaPresets.decision(:non_public, row("video/mp4")) == :local_cache
+    end
+
+    defp fasp_cache_in_every_scope!() do
+      fasp!(["image/png"])
+
+      Config.put([RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        non_public_image: :fasp_cache,
+        direct_image: :fasp_cache
+      })
+    end
+
+    test "every scope's knob at :fasp_cache: a public PNG goes to the provider" do
+      fasp_cache_in_every_scope!()
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :fasp_cache
+    end
+
+    test "every scope's knob at :fasp_cache: a non-public PNG is kept here, not sent to the provider" do
+      fasp_cache_in_every_scope!()
+
+      assert RemoteMediaPresets.decision(:non_public, row("image/png")) == :local_cache
+    end
+
+    test "every scope's knob at :fasp_cache: a direct PNG is kept here, not sent to the provider" do
+      fasp_cache_in_every_scope!()
+
+      assert RemoteMediaPresets.decision(:direct, row("image/png")) == :local_cache
+    end
+
+    test "no provider takes the type: the fallback knob says where it is kept, here by default" do
+      fasp!(["image/webp"])
+      Config.put([RemoteMediaPresets, :values], %{public_image: :fasp_cache})
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :local_cache
+
+      Config.put([RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        fallback_image: :origin
+      })
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :origin
+
+      Config.put([RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        fallback_image: :local_cache
+      })
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :local_cache
+    end
+
+    test "the fallback knob is not used when a provider takes the type, nor for another kind" do
+      fasp!(["image/png"])
+
+      Config.put([RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        public_video: :fasp_cache,
+        fallback_image: :origin
+      })
+
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :fasp_cache
+      # no provider lists video/mp4, and the fallback of video is its own
+      assert RemoteMediaPresets.decision(:public, row("video/mp4")) == :local_cache
+    end
+
+    test "a media with a declared size above the max size of its kind is loaded from its origin, though a provider takes its type" do
+      fasp!(["image/png"])
+
+      Config.put([RemoteMediaPresets, :values], %{public_image: :fasp_cache, max_size_image: 3})
+      assert RemoteMediaPresets.decision(:public, row("image/png", 4_000_000)) == :origin
+
+      Config.put([RemoteMediaPresets, :values], %{direct_image: :local_cache, max_size_image: 3})
+      assert RemoteMediaPresets.decision(:direct, row("image/png", 4_000_000)) == :origin
+
+      # the limit is per kind
+      assert RemoteMediaPresets.decision(:direct, row("video/mp4", 4_000_000)) == :local_cache
+    end
+
+    test "the max size of a kind is in megabytes: 3 refuses a declared 4_000_000 bytes and takes 2_000_000" do
+      Config.put([RemoteMediaPresets, :values], %{direct_image: :local_cache, max_size_image: 3})
+
+      assert RemoteMediaPresets.decision(:direct, row("image/png", 4_000_000)) == :origin
+      assert RemoteMediaPresets.decision(:direct, row("image/png", 2_000_000)) == :local_cache
+    end
+
+    test "a media at or under the max size, with no limit, with no declared size or an unusable one keeps the knob's result" do
+      fasp!(["image/png"])
+
+      Config.put([RemoteMediaPresets, :values], %{public_image: :fasp_cache, max_size_image: 3})
+      assert RemoteMediaPresets.decision(:public, row("image/png", 3_000_000)) == :fasp_cache
+      assert RemoteMediaPresets.decision(:public, row("image/png", 10)) == :fasp_cache
+      assert RemoteMediaPresets.decision(:public, row("image/png")) == :fasp_cache
+      assert RemoteMediaPresets.decision(:public, row("image/png", "big")) == :fasp_cache
+      assert RemoteMediaPresets.decision(:public, row("image/png", nil)) == :fasp_cache
+
+      Config.put([RemoteMediaPresets, :values], %{
+        public_image: :fasp_cache,
+        max_size_image: :none
+      })
+
+      assert RemoteMediaPresets.decision(:public, row("image/png", 5_000_000)) == :fasp_cache
+    end
+
+    test "a knob at :origin stays :origin whatever the size" do
+      Config.put([RemoteMediaPresets, :values], %{public_image: :origin, max_size_image: 3})
+
+      assert RemoteMediaPresets.decision(:public, row("image/png", 10)) == :origin
+      assert RemoteMediaPresets.decision(:public, row("image/png", 5_000_000)) == :origin
     end
 
     test "the private preset never asks the provider" do

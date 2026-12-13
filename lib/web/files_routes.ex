@@ -10,6 +10,12 @@ defmodule Bonfire.Files.Routes do
 
         get("/files/favicon", Bonfire.Files.Web.FaviconFetchController, as: :favicon_fetch)
 
+        # the image `/files/redir` answers while a media provider has not got a file yet, to preview it (`?format=svg|webp|png` forces one)
+        get(
+          "/files/placeholder/preparing",
+          Bonfire.Files.Web.UploadRedirectController,
+          :placeholder, as: :placeholder_preview)
+
         get(
           "/files/redir/f/:target/:storage/data/uploads/:creator/:type/*path",
           Bonfire.Files.Web.UploadRedirectController,

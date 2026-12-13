@@ -11,6 +11,11 @@ defmodule Bonfire.Files.RemoteMediaWorker do
 
   alias Bonfire.Files
   alias Bonfire.Files.Media
+  alias Bonfire.Files.Hold
+  alias Bonfire.Files.RemoteMediaPresets
+
+  import Bonfire.Common.Utils, only: [maybe_apply: 4]
+  import Bonfire.Common.Config, only: [repo: 0]
 
   @definitions [
     Bonfire.Files.ImageUploader,
@@ -44,7 +49,45 @@ defmodule Bonfire.Files.RemoteMediaWorker do
 
   defp longest_timeout, do: @definitions |> Enum.map(&definition_timeout/1) |> Enum.max()
 
+  # asks a provider to store the files of one post (args as `Bonfire.Files.RemoteMedia.queue/2` makes them), and records a hold for each url it accepts. Accepting is not storing: the holds stay `:enqueued`, and no file is put on the rows. No later job checks them.
+  # When the provider can't be asked or fails, the job is cancelled and each row goes where its `fallback_<kind>` knob says: `:local_cache` queues the local job for it, `:origin` leaves the link
   @impl Oban.Worker
+  def perform(%{args: %{"peer_id" => peer_id, "ap_id" => ap_id, "media_ids" => ids} = args}) do
+    held = Bonfire.Files.RemoteMedia.held_by(peer_id, ids)
+
+    rows =
+      for id <- ids,
+          id not in held,
+          {:ok, %Media{file: nil, path: "http" <> _} = media} <- [Media.one(id: id)],
+          do: media
+
+    with [_ | _] <- rows,
+         %{} = row <-
+           maybe_apply(Bonfire.Fasp.Peer, :get, [peer_id, :client], fallback_return: nil),
+         # only here is the `Fasp.Peer` of the row made (the Peer load and the key derivation are done just for this call)
+         %{} = peer <-
+           maybe_apply(Bonfire.Fasp.Peer, :to_fasp, [row], fallback_return: nil) do
+      case Fasp.Media.Client.store(peer, ap_id, Enum.map(rows, & &1.path)) do
+        {:ok, answered} ->
+          record_holds(peer_id, rows, answered)
+          :ok
+
+        {:error, reason} ->
+          warn(reason, "The media provider could not store the files of #{ap_id}")
+          fall_back(rows, args)
+          {:cancel, reason}
+      end
+    else
+      [] ->
+        :ok
+
+      _no_peer ->
+        warn(peer_id, "The media provider is gone: the files of #{ap_id} are not stored there")
+        fall_back(rows, args)
+        {:cancel, :no_peer}
+    end
+  end
+
   def perform(%{args: %{"media_id" => id}}) do
     with {:ok, %Media{file: nil, path: "http" <> _ = url} = media} <- Media.one(id: id),
          # a link preview (media type `link`, `video/embed`...) has no definition: nothing to store
@@ -61,6 +104,42 @@ defmodule Bonfire.Files.RemoteMediaWorker do
     else
       # the row is gone, already has its file, or is not a link to a remote file: nothing to do
       _ -> :ok
+    end
+  end
+
+  defp record_holds(peer_id, rows, answered) do
+    by_url = Map.new(rows, &{&1.path, &1})
+
+    for %{url: url, id: request_id} <- answered do
+      with %Media{id: id} <- by_url[url],
+           {:ok, _hold} <-
+             repo().insert(
+               Hold.changeset(%{
+                 id: id,
+                 peer_id: peer_id,
+                 request_id: request_id,
+                 status: :enqueued
+               })
+             ) do
+        # a `/files/redir` lookup that ran before the hold existed holds the origin's URL
+        Bonfire.Common.Cache.remove("redir_lookup:#{id}")
+      else
+        nil -> warn(url, "The media provider answered a url that is not one we sent")
+        error -> warn(error, "Could not record the hold of #{url}")
+      end
+    end
+  end
+
+  defp fall_back(rows, args) do
+    for %Media{id: id} = media <- rows,
+        RemoteMediaPresets.fallback(media) == :local_cache do
+      local_args =
+        case args["user_id"] do
+          nil -> %{"media_id" => id}
+          user_id -> %{"media_id" => id, "user_id" => user_id}
+        end
+
+      Bonfire.Common.TestInstanceRepo.oban_insert(new(local_args))
     end
   end
 end

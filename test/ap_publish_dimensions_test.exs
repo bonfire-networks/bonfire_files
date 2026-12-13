@@ -256,6 +256,35 @@ defmodule Bonfire.Files.ApPublishDimensionsTest do
       assert sizes == Enum.sort_by(sizes, fn {w, h} -> -((w || 0) * (h || 0)) end)
     end
 
+    test "a banner reused as a post image lists both its own file and the post image's file" do
+      alias Bonfire.Files.RemoteTestServers
+      RemoteTestServers.use_real_http_adapter()
+      me = fake_user!()
+      on_exit(fn -> File.rm_rf!("data/uploads/#{me.id}") end)
+
+      bytes =
+        Image.new!(1600, 1000, color: [10, 120, 200]) |> Image.write!(:memory, suffix: ".png")
+
+      uri = RemoteTestServers.static_server(:q383, "image/png", bytes) |> URI.to_string()
+      upload_as = &Files.upload(&1, me, uri, %{}, skip_fetching_remote: false)
+
+      assert {:ok, banner} = upload_as.(BannerUploader)
+      assert {:ok, _} = upload_as.(ImageUploader)
+      assert {:ok, media} = Media.one(id: banner.id)
+
+      # control: the row has the post image's version, and ap_publish_activity sends that file
+      assert is_map(media.file.metadata["image:default"])
+      post_image_url = Files.permanent_url(ImageUploader, media)
+      own_url = Files.permanent_url(BannerUploader, media)
+      assert post_image_url != own_url
+      assert Files.ap_publish_activity(media)["url"] == post_image_url
+
+      urls = Files.stored_versions_list(media) |> Enum.map(& &1.url)
+      assert own_url in urls
+      assert post_image_url in urls
+      assert length(Enum.uniq(urls)) == length(urls)
+    end
+
     test "a one-version row gives one entry, the one ap_publish_activity sends" do
       creator = fake_user!()
       on_exit(fn -> File.rm_rf!("data/uploads/#{creator.id}") end)

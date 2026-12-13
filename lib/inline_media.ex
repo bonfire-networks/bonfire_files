@@ -241,12 +241,14 @@ defmodule Bonfire.Files.InlineMedia do
         Files.RemoteMedia.pending?(media),
         url = Files.inline_url(media),
         source <- Enum.uniq(url_forms(url) ++ source_forms(media, url)),
+        # the origin, or our `/files/redir` URL for a row a media provider is to store, so that a click runs the provider's check
+        target = Files.RemoteMedia.pending_link_url(media),
         reduce: body do
-      body -> image_as_link(body, source)
+      body -> image_as_link(body, source, target)
     end
   end
 
-  defp image_as_link("<" <> _ = html, source) do
+  defp image_as_link("<" <> _ = html, source, target) do
     for source <- Enum.uniq([source, String.replace(source, "&", "&amp;")]), reduce: html do
       html ->
         Regex.replace(
@@ -254,17 +256,17 @@ defmodule Bonfire.Files.InlineMedia do
           html,
           fn tag ->
             alt = with [_, alt] <- Regex.run(~r/\salt="([^"]*)"/, tag), do: alt
-            ~s(<a href="#{source}">#{link_text(alt, source)}</a>)
+            ~s(<a href="#{target}">#{link_text(alt, source)}</a>)
           end
         )
     end
   end
 
-  defp image_as_link(markdown, source) do
+  defp image_as_link(markdown, source, target) do
     Regex.replace(
       ~r/!\[([^\]]*)\]\((\s*<?)#{Regex.escape(source)}(?=>?[\s)])/,
       markdown,
-      fn _, alt, start -> "[#{link_text(alt, source)}](" <> start <> source end
+      fn _, alt, start -> "[#{link_text(alt, source)}](" <> start <> target end
     )
   end
 
