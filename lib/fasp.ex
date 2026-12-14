@@ -70,7 +70,7 @@ defmodule Bonfire.Files.Fasp do
   end
 
   @doc """
-  Reads the provider's status of a `hold` and saves it: the on-demand check (there is no poll job, and no webhook yet).
+  Reads the provider's status of a `hold` and saves it: the on-demand check (there is no poll job; the provider's webhooks, `receive_hook/2`, set the status without a call).
 
   - `:ok` and `:rejected` are final: the hold is returned as it is, with no call.
   - `:enqueued`: asks the provider once (`Fasp.Media.Client.media/2`, not cached here, the caller's cache is the debounce). The answer `:ok` makes the hold `:ok`; `:rejected` makes it `:rejected`, with the reason's `code` as `reason_code`; `:enqueued`, `:processing` or a status we don't know (a warning is logged) leave it `:enqueued`.
@@ -104,6 +104,69 @@ defmodule Bonfire.Files.Fasp do
   end
 
   def check_hold(%Bonfire.Files.Hold{} = hold), do: {:ok, hold}
+
+  @doc """
+  Applies a webhook the provider `peer` (the verified `Fasp.Peer` that sent it) posted to us, given as its raw JSON `body`: the push counterpart of `check_hold/1`.
+
+  The body's `hook` decides, not the URL it came to. The hold is found by the peer's id and the payload's `id` (the hold's `request_id`; an integer is read as its string), so a provider can only change its own holds. When that hold is `:enqueued`, `create` makes it `:ok` and gives its media the locator file, and `reject` makes it `:rejected` with the reason's `code` and applies the fallback, exactly as `check_hold/1` does for those answers; the provider is not called.
+
+  Returns `:ok` for every well-formed hook, including one for a hold we don't have (eg. its media was deleted), a hold that is already final (left as it is), a `delete` hook (not acted on, logged: a hold whose file the provider removed stays as it is) and an unknown hook (logged), as the provider rolls its store back on any other answer. Returns `{:error, :invalid}` for a body that is not a JSON object with a `hook` and a `data` object that has an `id`.
+
+  Limits: a `create` or `reject` for a hold that is `:ok` or `:rejected` is ignored, so a provider can't change a final status (nor correct a wrong one); the payload's `status` is not read, the hook's name is; two hooks at the same moment for one hold can both apply. Alternative: `check_hold/1` asks the provider for the status.
+  """
+  def receive_hook(peer, body) when is_binary(body) do
+    with {:ok, %{} = json} <- Jason.decode(body),
+         {:ok, hook, %{id: request_id} = media} when is_binary(request_id) <-
+           Utils.maybe_apply(Fasp.Media.Client, :parse_hook, [peer, json],
+             fallback_return: {:error, :invalid_response},
+             no_argument_rescue: true
+           ) do
+      apply_hook(hook, peer, media)
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  def receive_hook(_peer, _body), do: {:error, :invalid}
+
+  defp apply_hook(hook, peer, %{id: request_id} = media) when hook in [:create, :reject] do
+    case held_by_request(peer.local_id, request_id) do
+      %Bonfire.Files.Hold{status: :enqueued} = hold ->
+        apply_status(hold, if(hook == :create, do: :ok, else: :rejected), media)
+
+      _ ->
+        :noop
+    end
+
+    :ok
+  end
+
+  defp apply_hook(:delete, peer, %{id: request_id}) do
+    Untangle.info(
+      "The provider #{inspect(peer.base_url)} sent a delete hook for #{inspect(request_id)}: not acted on"
+    )
+
+    :ok
+  end
+
+  defp apply_hook(hook, peer, %{id: request_id}) do
+    Untangle.warn(
+      "The provider #{inspect(peer.base_url)} sent an unknown hook #{inspect(hook)} for #{inspect(request_id)}"
+    )
+
+    :ok
+  end
+
+  defp held_by_request(peer_id, request_id) do
+    import Ecto.Query
+
+    Bonfire.Common.Config.repo().one(
+      from(h in Bonfire.Files.Hold,
+        where: h.peer_id == ^peer_id and h.request_id == ^request_id,
+        limit: 1
+      )
+    )
+  end
 
   @doc "The hold of a media (the one found first when a provider held it twice, which is not designed), or `nil`. Limits: a media a provider holds twice answers for one of them only."
   def hold_for(media_id) when is_binary(media_id) do
