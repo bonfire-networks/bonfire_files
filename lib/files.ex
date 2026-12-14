@@ -47,9 +47,11 @@ defmodule Bonfire.Files do
 
   mixin_schema do
     belongs_to(:media, Media, primary_key: true)
+    # whether this media is the cover image of the object (null means not)
+    field(:primary_image, :boolean)
   end
 
-  @cast [:id, :media_id]
+  @cast [:id, :media_id, :primary_image]
   @required [:media_id]
 
   @entrepot_storage_map %{
@@ -63,10 +65,38 @@ defmodule Bonfire.Files do
   Attempt to store a file, returning an upload, for any parent item that
   participates in the meta abstraction, providing the user/context of
   the upload.
+
+  `attrs[:metadata]` may flag the file as a cover image with `"primary_image"` (or `:primary_image`), set to `true` or `"true"`. The flag is not stored in the metadata: the Media returned (a new row, or the earlier row of the same creator for the same bytes) has its virtual `primary_image` field set to `true`, and `Bonfire.Files.Acts.AttachMedia.cast/2` copies it into the link row of the object the media is attached to. Limits: the flag lives on the returned struct only, so an upload of the same file without it, or a load of the media from the database, has `primary_image` nil; to read the flag of an object's media use `media_preloader/0`.
   """
   def upload(module, creator_or_context, file, attrs \\ %{}, opts \\ [])
 
-  def upload(module, context, "http" <> _ = url, attrs, opts) do
+  def upload(module, context, files, attrs, opts)
+      when is_list(files) do
+    Enum.map(files, fn
+      %{"href" => file} -> upload(module, context, file, attrs, opts)
+      file -> upload(module, context, file, attrs, opts)
+    end)
+  end
+
+  def upload(module, context, file, attrs, opts) do
+    {primary_image?, attrs} = pop_primary_image(attrs)
+
+    case do_upload(module, context, file, attrs, opts) do
+      {:ok, %Media{} = media} -> {:ok, %{media | primary_image: if(primary_image?, do: true)}}
+      other -> other
+    end
+  end
+
+  defp pop_primary_image(%{metadata: %{} = metadata} = attrs) do
+    {flag, metadata} = Map.split(metadata, ["primary_image", :primary_image])
+
+    {Enum.any?(flag, fn {_key, value} -> value in [true, "true"] end),
+     %{attrs | metadata: metadata}}
+  end
+
+  defp pop_primary_image(attrs), do: {false, attrs}
+
+  defp do_upload(module, context, "http" <> _ = url, attrs, opts) do
     # Check if this URL already exists as media to avoid duplicates
     # a row is reused when the definition made it, nothing is stored on it, or the definition's versions can be added to it: see `Media.reusable?/2`
     case Bonfire.Files.Media.get_by_url(url, module) do
@@ -84,15 +114,7 @@ defmodule Bonfire.Files do
     end
   end
 
-  def upload(module, context, files, attrs, opts)
-      when is_list(files) do
-    Enum.map(files, fn
-      %{"href" => file} -> upload(module, context, file, attrs, opts)
-      file -> upload(module, context, file, attrs, opts)
-    end)
-  end
-
-  def upload(module, context, file, attrs, opts),
+  defp do_upload(module, context, file, attrs, opts),
     do: maybe_do_upload(module, context, file, attrs, opts)
 
   defp upload_or_add_url(module, context, url, attrs, opts) do
@@ -709,7 +731,7 @@ defmodule Bonfire.Files do
     |> Changeset.cast(params, @cast)
     |> Changeset.validate_required(@required)
     |> Changeset.assoc_constraint(:media)
-    |> Changeset.unique_constraint(@cast)
+    |> Changeset.unique_constraint([:id, :media_id])
   end
 
   # Return the URL that a local file has.
@@ -874,6 +896,7 @@ defmodule Bonfire.Files do
     new_media_ids = updated_media_list |> Enums.ids() |> MapSet.new()
 
     # Only update if the media has actually changed
+    # TODO: an edit that changes only which media is the cover is not written, as only the media ids are compared: compare each media's cover flag too, once an edit can change the cover
     if not MapSet.equal?(current_media_ids, new_media_ids) do
       replace_files_assoc(changeset, updated_media_list)
     end
@@ -909,8 +932,11 @@ defmodule Bonfire.Files do
       List.wrap(updated_media_list)
       |> Enum.uniq_by(&Enums.id/1)
       |> Enum.map(fn
-        {:error, e} -> raise Bonfire.Fail, invalid_argument: e
-        media -> %{media_id: Enums.id(media), media: media}
+        {:error, e} ->
+          raise Bonfire.Fail, invalid_argument: e
+
+        media ->
+          %{media_id: Enums.id(media), media: media, primary_image: e(media, :primary_image, nil)}
       end)
 
     # Use put_assoc to replace all files (this handles additions, deletions, and replacements)
@@ -1769,15 +1795,31 @@ defmodule Bonfire.Files do
 
   defp image_file?(file), do: match?("image" <> _, get_media_type(file))
 
-  defp is_primary_image?(%{media: %{metadata: %{"primary_image" => true_val}}})
-       when true_val in [true, "true"],
-       do: true
-
-  defp is_primary_image?(%{metadata: %{"primary_image" => true_val}})
-       when true_val in [true, "true"],
-       do: true
-
+  # the flag is on the link row of the object to the media, or on the media when it was uploaded or read with `media_preloader/0`
+  defp is_primary_image?(%{primary_image: true}), do: true
+  defp is_primary_image?(%{media: %{primary_image: true}}), do: true
   defp is_primary_image?(_), do: false
+
+  @doc """
+  A 1-arity preload function for the `:media` association of an object (a `many_to_many` through the `bonfire_files` link rows), which loads the media with their virtual `primary_image` set from the link row of that object, in one query: `repo().preload(object, media: Bonfire.Files.media_preloader())`, or the same in a query's `preload`.
+
+  Limits: a plain `:media` preload leaves `primary_image` nil on every media, so `split_primary_image/1` finds no cover. A custom preload query cannot reach the link row (Ecto adds the join after it), hence the function. It does not skip soft-deleted media, as the plain preload does not either. For objects loaded with `files: :media`, the flag is already on each link row.
+  """
+  def media_preloader do
+    import Ecto.Query, only: [from: 2]
+
+    fn owner_ids ->
+      from(f in Files,
+        join: m in assoc(f, :media),
+        where: f.id in ^owner_ids,
+        select: {f.id, m, f.primary_image}
+      )
+      |> repo().all()
+      |> Enum.map(fn {owner_id, media, primary_image} ->
+        {owner_id, %{media | primary_image: primary_image}}
+      end)
+    end
+  end
 
   def split_media_by_type(files) when is_list(files) do
     files

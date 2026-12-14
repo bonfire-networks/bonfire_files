@@ -73,7 +73,7 @@ defmodule Bonfire.Files.Acts.AttachMedia do
     |> Enum.uniq_by(&id/1)
     |> Enum.map(fn
       {:error, e} -> raise Bonfire.Fail, invalid_argument: e
-      m -> %{media: m}
+      m -> %{media: m, primary_image: e(m, :primary_image, nil)}
     end)
     |> Changesets.put_assoc(changeset, :files, ...)
 

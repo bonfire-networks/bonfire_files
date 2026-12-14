@@ -53,6 +53,9 @@ defmodule Bonfire.Files.Media do
     field(:metadata, :map)
 
     field(:deleted_at, :utc_datetime_usec)
+
+    # not stored on the media: whether it is the cover image of the object it was read with or attached to (kept on the link row, see `Bonfire.Files`). Set by `Bonfire.Files.upload/5` and `Bonfire.Files.media_preloader/0`; nil on any other load
+    field(:primary_image, :boolean, virtual: true)
   end
 
   @create_required ~w(path size media_type creator_id)a

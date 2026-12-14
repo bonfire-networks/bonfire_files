@@ -33,6 +33,21 @@ defmodule Bonfire.Files.Migrations do
   def migrate_files_media_index(:down, opts),
     do: drop_if_exists(index(@files_table, [:media_id], opts))
 
+  @doc """
+  Adds the `primary_image` flag (a cover image of the object) to the link of an object to a media. Null means not the cover.
+  """
+  def add_primary_image_column() do
+    alter table(@files_table) do
+      add_if_not_exists(:primary_image, :boolean, null: true)
+    end
+  end
+
+  def drop_primary_image_column() do
+    alter table(@files_table) do
+      remove_if_exists(:primary_image, :boolean)
+    end
+  end
+
   defp mf(:up) do
     quote do
       Bonfire.Files.Migrations.create_files_table()

@@ -176,7 +176,10 @@ defmodule Bonfire.Files.Test do
       assert media.path == url
       assert media.metadata["label"] == "A caption"
       assert media.metadata["alt"] == "Alt text"
-      assert media.metadata["primary_image"] == true
+
+      # the cover flag is not stored on the media: it is on the returned struct, and goes to the link row when attached
+      assert media.primary_image == true
+      refute Map.has_key?(media.metadata, "primary_image")
     end
 
     test "deduplicates: returns existing Media on second call with same URL" do
