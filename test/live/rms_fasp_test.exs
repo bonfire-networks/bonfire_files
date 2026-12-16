@@ -250,7 +250,8 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert is_binary(media.content_digest)
 
     # the provider's older keys of Q16 b
-    assert log =~ ~s(older key "activityPub.id")
+    # rms_fasp with webhooks (#34) sends `activityPubId`, before it `activityPub.id`
+    assert log =~ ~s(older key "activityPubId")
     assert log =~ ~s(older key "originalURL")
     # rms_fasp sends the id as a JSON number, the client reads it as a string (Q454 a)
     assert log =~ "integer"
@@ -400,6 +401,82 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
                redirect: false,
                retry: false
              )
+  end
+
+  # a link row to `image`, queued for the provider as ingest does, with the AP id of its post. Returns the row's `:enqueued` hold (the test server runs Oban inline, so the store job has run). `public_image` goes to the provider by the presets, so the row is `:fasp_cache`
+  defp queued_hold!(object_id, image) do
+    alias Bonfire.Files.{Hold, RemoteMedia, RemoteMediaPresets}
+
+    Bonfire.Common.Config.put([RemoteMediaPresets, :values], %{public_image: :fasp_cache})
+
+    on_exit(fn ->
+      Bonfire.Common.Config.put([RemoteMediaPresets, :values], %{})
+      Bonfire.Common.Cache.remove_group(:lists)
+    end)
+
+    assert {:ok, row} =
+             Bonfire.Files.Media.insert(
+               fake_user!(),
+               image,
+               %{size: 0, media_type: "image/png"},
+               %{media_type: "image/png", client_name: "rms live", url: image}
+             )
+
+    assert [_job] = RemoteMedia.queue([row], scope: :public, ap_id: object_id)
+
+    assert [%Hold{status: :enqueued} = hold] =
+             Bonfire.Common.Config.repo().all(from(h in Hold, where: h.id == ^row.id))
+
+    hold
+  end
+
+  # polls the stored hold (not the provider, and no `check_hold/1`) until it is no longer `:enqueued`: only a webhook of the provider changes it
+  defp wait_for_hold!(hold, deadline \\ System.monotonic_time(:millisecond) + @poll_timeout) do
+    current =
+      Bonfire.Common.Config.repo().get_by(Bonfire.Files.Hold, id: hold.id, peer_id: hold.peer_id)
+
+    cond do
+      current.status != :enqueued ->
+        current
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk(
+          "hold #{hold.request_id} still enqueued after #{@poll_timeout} ms: no webhook arrived"
+        )
+
+      true ->
+        Process.sleep(500)
+        wait_for_hold!(hold, deadline)
+    end
+  end
+
+  # needs rms_fasp with its webhooks (https://github.com/mastodon/rms_fasp/pull/34) merged onto its image representations (#22): it posts the hook to `<our base URL>/fasp/rms/v0/hooks/...`, and its `create` hook goes to the `reject` path
+  test "a stored image's hold becomes ok by the provider's webhook, with no check of the hold",
+       %{url: url, ids: ids} do
+    peer = activated_peer!(url, ids)
+    {object_id, image} = post_with_image!("public")
+    hold = queued_hold!(object_id, image)
+    assert hold.peer_id == peer.local_id
+
+    assert %{status: :ok, reason_code: nil} = wait_for_hold!(hold)
+
+    # the hook also gave the row its file, as the check does
+    locator_id = "#{hold.peer_id}/#{hold.request_id}"
+
+    assert {:ok, %{file: %Entrepot.Locator{id: ^locator_id}}} =
+             Bonfire.Files.Media.one(id: hold.id)
+  end
+
+  # the reason code is the provider's own for that media (what it says to `GET media/:id`): for a post that is not public rms_fasp says `unreachable` (it can't fetch the object), not `private`
+  test "the hold of a post that is not public becomes rejected, with the provider's reason code, by its webhook",
+       %{url: url, ids: ids} do
+    peer = activated_peer!(url, ids)
+    {object_id, image} = post_with_image!("mentions")
+    hold = queued_hold!(object_id, image)
+
+    assert %{status: :rejected, reason_code: code} = wait_for_hold!(hold)
+    assert is_binary(code)
+    assert %{status: :rejected, reason: %{code: ^code}} = wait_for_media!(peer, hold.request_id)
   end
 
   test "media of a post that is not public is rejected", %{url: url, ids: ids} do
