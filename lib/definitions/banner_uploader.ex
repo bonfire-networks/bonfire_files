@@ -38,6 +38,7 @@ defmodule Bonfire.Files.BannerUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
+          order: 6,
           name: l("Maximum width of banner images"),
           unit: l("pixels"),
           description: l("Set a maximum width for automatically resizing banner images."),
@@ -55,6 +56,7 @@ defmodule Bonfire.Files.BannerUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
+          order: 7,
           name: l("Maximum height of banner images"),
           unit: l("pixels"),
           description: l("Set a maximum height for automatically resizing banner images."),

@@ -33,6 +33,7 @@ defmodule Bonfire.Files.IconUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 4,
         name: l("Maximum width and height of avatar or icon images"),
         unit: l("pixels"),
         description:

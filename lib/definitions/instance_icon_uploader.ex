@@ -31,6 +31,7 @@ defmodule Bonfire.Files.InstanceIconUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 5,
         name: l("Maximum width and height of the instance icon"),
         unit: l("pixels"),
         description:

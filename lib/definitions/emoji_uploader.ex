@@ -48,6 +48,7 @@ defmodule Bonfire.Files.EmojiUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 10,
         name: l("Maximum width and height of custom emoji"),
         unit: l("pixels"),
         description: l("An emoji bigger than this is shrunk to fit it."),

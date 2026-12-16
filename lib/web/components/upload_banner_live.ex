@@ -12,6 +12,9 @@ defmodule Bonfire.Files.Web.UploadBannerLive do
   prop accept, :any, default: nil
   # prop uploads, :any, default: nil
 
+  @doc "A small preview with a button beside it, for a row of a settings group, rather than a wide area to drop a file on."
+  prop compact, :boolean, default: false
+
   prop container_class, :css_class,
     default: ["relative rounded-box flex justify-center px-6 py-10 bg-center bg-cover h-[200px]"]
 

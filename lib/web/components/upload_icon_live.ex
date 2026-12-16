@@ -15,6 +15,9 @@ defmodule Bonfire.Files.Web.UploadIconLive do
   prop wrapper_class, :css_class, default: ["flex items-center gap-4"]
   prop label_on_hover, :boolean, default: true
 
+  @doc "Text of the button shown when the label isn't on hover."
+  prop button_label, :string, default: nil
+
   @doc "Show the image but take no file: a disabled `<fieldset>` around it doesn't stop LiveView's drop handler."
   prop read_only, :boolean, default: false
 

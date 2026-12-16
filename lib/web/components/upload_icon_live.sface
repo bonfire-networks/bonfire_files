@@ -48,7 +48,7 @@
         <span class="sr-only">{@label || l("avatar")}</span>
       {/if}
       <Phoenix.Component.live_file_input upload={@uploads.icon} class="sr-only" />
-      {#if length(@uploads.icon.entries) > 0}
+      {#if @label_on_hover and length(@uploads.icon.entries) > 0}
         {#for entry <- @uploads.icon.entries}
           <div
             :for={err <- upload_errors(@uploads.icon, entry)}
@@ -74,8 +74,13 @@
   </div>
 
   {#if !@label_on_hover and !@read_only}
-    <label for={@uploads.icon.ref} class="normal-case btn btn-sm !border !border-divider btn-outline">
-      {l("Upload")}
+    <label for={@uploads.icon.ref} class="normal-case btn btn-sm btn-soft">
+      {@button_label || l("Upload")}
+      <span class="sr-only">{@label || l("avatar")}</span>
     </label>
+    {!-- beside the button, as the small image would cut it off --}
+    {#for entry <- @uploads.icon.entries}
+      <p :for={err <- upload_errors(@uploads.icon, entry)} role="alert" class="text-sm text-error">{upload_error_to_string(err)}</p>
+    {/for}
   {/if}
 </form>

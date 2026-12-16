@@ -63,6 +63,7 @@ defmodule Bonfire.Files.MaxVersion do
     Config.declare_and_get(
       [
         category: :upload_limits,
+        order: 5,
         name: l("How long and thin an image can be"),
         description:
           l(
@@ -182,6 +183,7 @@ defmodule Bonfire.Files.MaxVersion do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 3,
         name: l("Reuse factor of post images"),
         description:
           l(

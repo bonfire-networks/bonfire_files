@@ -4,50 +4,72 @@
   phx-submit="Bonfire.Files:save"
   phx-target={@myself}
 >
-  <div
-    data-id="upload_banner"
-    phx-drop-target={@uploads.banner.ref}
-    class={@container_class}
-    style={"background-image: url('#{@src || Media.banner_url(@object)}?v=#{System.system_time(:second)}')"}
-  >
-    <div class="space-y-1 text-center">
-      <div class="flex text-sm text-base-content">
-        <label for={@uploads.banner.ref} class={@label_class}>
-          <Phoenix.Component.live_file_input upload={@uploads.banner} class="sr-only" />
+  {#if @compact}
+    <div class="flex flex-wrap items-center gap-2" phx-drop-target={@uploads.banner.ref}>
+      <div
+        data-id="upload_banner"
+        class="h-10 w-20 shrink-0 rounded-field bg-fill-strong bg-cover bg-center"
+        style={"background-image: url('#{@src || Media.banner_url(@object)}?v=#{System.system_time(:second)}')"}
+      />
+      <label
+        for={@uploads.banner.ref}
+        class="btn btn-sm btn-soft focus-within:outline-2 focus-within:outline-primary"
+      >
+        {l("Replace")}
+        <span class="sr-only">{l("Upload a background image")}</span>
+        <Phoenix.Component.live_file_input upload={@uploads.banner} class="sr-only" />
+      </label>
+      {#for entry <- @uploads.banner.entries}
+        <span :if={!entry.done?} class="text-sm text-muted">{entry.progress}%</span>
+        <p :for={err <- upload_errors(@uploads.banner, entry)} role="alert" class="text-sm text-error">{upload_error_to_string(err)}</p>
+      {/for}
+    </div>
+  {#else}
+    <div
+      data-id="upload_banner"
+      phx-drop-target={@uploads.banner.ref}
+      class={@container_class}
+      style={"background-image: url('#{@src || Media.banner_url(@object)}?v=#{System.system_time(:second)}')"}
+    >
+      <div class="space-y-1 text-center">
+        <div class="flex text-sm text-base-content">
+          <label for={@uploads.banner.ref} class={@label_class}>
+            <Phoenix.Component.live_file_input upload={@uploads.banner} class="sr-only" />
 
-          <div class="text-center">
-            <span>{l("Upload a background image")}</span>
-            <p class="pl-1">{l("or drag and drop")}</p>
-          </div>
-          {#if length(@uploads.banner.entries) > 0}
-            {#for entry <- @uploads.banner.entries}
+            <div class="text-center">
+              <span>{l("Upload a background image")}</span>
+              <p class="pl-1">{l("or drag and drop")}</p>
+            </div>
+            {#if length(@uploads.banner.entries) > 0}
+              {#for entry <- @uploads.banner.entries}
+                <p class="block mt-2 text-xs text-center text-base-content">
+                  {entry.client_name} - {entry.progress}%
+                </p>
+                <div :for={err <- upload_errors(@uploads.banner, entry)} role="alert" class="alert alert-warning">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    class="stroke-current shrink-0 size-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  ><path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                    /></svg>
+                  <span>{upload_error_to_string(err)}</span>
+                </div>
+              {/for}
+            {#else}
               <p class="block mt-2 text-xs text-center text-base-content">
-                {entry.client_name} - {entry.progress}%
+                {l("PNG, JPG, GIF up to %{size} MB",
+                  size: div(Bonfire.Files.BannerUploader.max_file_size(), 1_000_000)
+                )}
               </p>
-              <div :for={err <- upload_errors(@uploads.banner, entry)} role="alert" class="alert alert-warning">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="stroke-current shrink-0 size-6"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                ><path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                  /></svg>
-                <span>{upload_error_to_string(err)}</span>
-              </div>
-            {/for}
-          {#else}
-            <p class="block mt-2 text-xs text-center text-base-content">
-              {l("PNG, JPG, GIF up to %{size} MB",
-                size: div(Bonfire.Files.BannerUploader.max_file_size(), 1_000_000)
-              )}
-            </p>
-          {/if}
-        </label>
+            {/if}
+          </label>
+        </div>
       </div>
     </div>
-  </div>
+  {/if}
 </form>

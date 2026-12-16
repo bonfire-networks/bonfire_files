@@ -459,6 +459,7 @@ defmodule Bonfire.Files do
       Config.declare_and_get(
         [
           category: :upload_limits,
+          order: 3,
           name: l("Maximum size of uploaded images"),
           unit: l("megapixels"),
           description:

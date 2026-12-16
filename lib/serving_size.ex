@@ -49,6 +49,7 @@ defmodule Bonfire.Files.ServingSize do
     Config.declare_and_get(
       [
         category: :upload_limits,
+        order: 4,
         name: l("Image upload limit, as a multiple of the largest image file served"),
         description:
           l(
@@ -74,6 +75,7 @@ defmodule Bonfire.Files.ServingSize do
     if Config.declare_and_get(
          [
            category: :upload_limits,
+           order: 7,
            name: l("Details in photos"),
            description:
              l(
@@ -191,6 +193,7 @@ defmodule Bonfire.Files.ServingSize do
       Config.declare_and_get(
         [
           category: :upload_limits,
+          order: 6,
           name: l("Largest image file served as it is"),
           description:
             l(

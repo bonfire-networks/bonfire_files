@@ -1059,6 +1059,7 @@ defmodule Bonfire.Files.MediaEdit do
     Config.declare_and_get(
       [
         category: :upload_limits,
+        order: 8,
         name: l("Photographer's name and copyright in images"),
         description: l("Kept only where this server's image tools can keep them."),
         scopes: [:instance],

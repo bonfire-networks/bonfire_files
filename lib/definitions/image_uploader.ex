@@ -10,19 +10,23 @@ defmodule Bonfire.Files.ImageUploader do
 
   Settings.declare_settings_category(:media,
     name: l("Files & media"),
-    description: l("Limits on the files members upload.")
+    description: l("Limits on the files members upload."),
+    parent: :content,
+    order: 6
   )
 
   Settings.declare_settings_category(:upload_limits,
     name: l("Upload limits"),
     description: l("How big a file members can upload."),
-    parent: :media
+    parent: :media,
+    order: 2
   )
 
   Settings.declare_settings_category(:image_sizes,
     name: l("Image sizes"),
     description: l("The sizes that uploaded images are resized to."),
-    parent: :media
+    parent: :media,
+    order: 3
   )
 
   @versions [:default]
@@ -57,6 +61,7 @@ defmodule Bonfire.Files.ImageUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 1,
         name: l("Maximum width of images in posts"),
         unit: l("pixels"),
         description: l("An image bigger than this is automatically resized to fit."),
@@ -75,6 +80,7 @@ defmodule Bonfire.Files.ImageUploader do
     Config.declare_and_get(
       [
         category: :image_sizes,
+        order: 2,
         name: l("Maximum height of images in posts"),
         unit: l("pixels"),
         description: l("An image bigger than this is automatically resized to fit."),

@@ -70,6 +70,7 @@ defmodule Bonfire.Files.VideoUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
+          order: 8,
           name: l("Maximum width of video thumbnails"),
           unit: l("pixels"),
           description: l("The width that the thumbnail generated for a video is resized to fit."),
@@ -87,6 +88,7 @@ defmodule Bonfire.Files.VideoUploader do
       Config.declare_and_get(
         [
           category: :image_sizes,
+          order: 9,
           name: l("Maximum height of video thumbnails"),
           unit: l("pixels"),
           description:
@@ -124,6 +126,7 @@ defmodule Bonfire.Files.VideoUploader do
       Config.declare_and_get(
         [
           category: :upload_limits,
+          order: 2,
           name: l("Maximum file size of video uploads"),
           description: l("The limit for each video a member uploads."),
           scopes: [:instance],

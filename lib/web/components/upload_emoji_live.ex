@@ -1,10 +1,25 @@
 defmodule Bonfire.Files.Web.UploadEmojiLive do
   use Bonfire.UI.Common.Web, :stateful_component
 
+  Bonfire.Common.Settings.declare_settings_category(:advanced_emojis,
+    name: l("Custom emoji"),
+    parent: :advanced,
+    link: "/settings/user/emojis",
+    scopes: [:user],
+    order: 3
+  )
+
+  Bonfire.Common.Settings.declare_settings_category(:advanced_instance_emojis,
+    name: l("Custom emoji"),
+    parent: :advanced,
+    link: "/settings/instance/emojis",
+    scopes: [:instance],
+    order: 3
+  )
+
   alias Bonfire.Files.EmojiUploader
 
   prop scope, :any, default: nil
-  prop description, :any, default: nil
 
   def update(assigns, socket) do
     socket =

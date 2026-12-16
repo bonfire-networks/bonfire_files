@@ -48,6 +48,7 @@ defmodule Bonfire.Files.DocumentUploader do
       Config.declare_and_get(
         [
           category: :upload_limits,
+          order: 1,
           name: l("Maximum file size of uploads like documents"),
           description:
             l("The limit for the files attached to a post that are not images or videos."),

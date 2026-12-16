@@ -19,6 +19,8 @@ defmodule Bonfire.Files.RemoteMediaPresets do
 
   @behaviour Calm
 
+  Settings.declare_settings_category(:media_remote, name: l("Remote media"), parent: :media, order: 1)
+
   # declared here rather than where `Calm` reads them (one read site for any consumer, with the module as a variable), so that the settings pages list them
   Settings.declare_key([Bonfire.Files.RemoteMediaPresets, :preset],
     name: l("Remote media"),
@@ -27,8 +29,11 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         "Where the media of other servers is kept: loaded from where it was posted, or stored on this instance."
       ),
     scopes: [:instance],
-    category: :media,
+    category: :media_remote,
+    order: 1,
     type: {:enum, ~w(default origin private all custom)},
+    # what `Calm` falls back to when nothing is stored, declared so that the settings page shows it selected
+    default: "default",
     labels: %{
       "default" =>
         l(
@@ -51,7 +56,8 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         "Where each kind of media from other servers is kept, for direct messages, non-public posts and public posts."
       ),
     scopes: [:instance],
-    category: :media,
+    category: :media_remote,
+    order: 2,
     type: :map
   )
 
