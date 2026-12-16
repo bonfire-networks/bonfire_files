@@ -175,6 +175,29 @@ defmodule Bonfire.Files.RemoteMediaCacheTest do
       refute RemoteMedia.pending?(RemoteMedia.mark_pending(stored, :direct))
     end
 
+    test "not a row that carries the flag saying it stays a link, though the presets keep a copy",
+         %{me: me} do
+      Config.put([RemoteMediaPresets, :preset], :all)
+
+      assert {:ok, flagged} =
+               Files.save_url_as_media(
+                 me,
+                 "https://example.com/pend-flag.png",
+                 %{
+                   media_type: "image/png",
+                   client_name: "https://example.com/pend-flag.png",
+                   metadata: %{RemoteMedia.stays_link_key() => true}
+                 },
+                 ImageUploader
+               )
+
+      refute RemoteMedia.pending?(RemoteMedia.mark_pending(flagged, :public))
+
+      # the same row without the flag is pending
+      plain = hotlink_row(me, "https://example.com/pend-noflag.png")
+      assert RemoteMedia.pending?(RemoteMedia.mark_pending(plain, :public))
+    end
+
     test "not a row made before the feature: its id sorts before the recorded cutoff", %{me: me} do
       image = hotlink_row(me, "https://example.com/pend-d.png")
       assert RemoteMedia.pending?(RemoteMedia.mark_pending(image, :direct))

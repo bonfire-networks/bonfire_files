@@ -1285,18 +1285,17 @@ defmodule Bonfire.Files.Media do
         object
 
       {:ok, %{} = meta} ->
-        meta = with_file_content_type(url, meta)
-
-        # a failed fetch (an error status, or a page with nothing to preview) is not saved: the link stays a plain link, and since a saved Media is the dedup key for its URL, the next post of it fetches it again
-        if preview_worth_saving?(meta) do
-          maybe_save(current_user, url, meta, opts)
-        else
-          warn(
-            meta,
-            "No URL preview saved, since the fetch got an error or nothing to preview for #{url}"
-          )
-
-          nil
+        # a page that is one event is that event, quoted as an AP object is
+        case maybe_apply(
+               Bonfire.Gatherings.Import.WebPage,
+               :event_from_link,
+               [
+                 current_user,
+                 url,
+                 meta
+               ], fallback_return: nil) do
+          {:ok, event} when is_struct(event) -> event
+          _ -> save_preview(current_user, url, meta, opts)
         end
 
       other ->
@@ -1313,6 +1312,22 @@ defmodule Bonfire.Files.Media do
       # A failed URL preview must never fail the whole publish for a user (an exception from unfurl's favicon lookup was doing exactly that). `err/2` rather than `error/2` because it raises in `:test` and only logs in dev/prod — so the underlying bug still fails the suite instead of being silently swallowed.
       err(e, "Could not save the URL preview")
       nil
+  end
+
+  defp save_preview(current_user, url, meta, opts) do
+    meta = with_file_content_type(url, meta)
+
+    # a failed fetch (an error status, or a page with nothing to preview) is not saved: the link stays a plain link, and since a saved Media is the dedup key for its URL, the next post of it fetches it again
+    if preview_worth_saving?(meta) do
+      maybe_save(current_user, url, meta, opts)
+    else
+      warn(
+        meta,
+        "No URL preview saved, since the fetch got an error or nothing to preview for #{url}"
+      )
+
+      nil
+    end
   end
 
   @doc """

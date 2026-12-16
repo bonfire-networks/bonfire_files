@@ -19,7 +19,11 @@ defmodule Bonfire.Files.RemoteMediaPresets do
 
   @behaviour Calm
 
-  Settings.declare_settings_category(:media_remote, name: l("Remote media"), parent: :media, order: 1)
+  Settings.declare_settings_category(:media_remote,
+    name: l("Remote media"),
+    parent: :media,
+    order: 1
+  )
 
   # declared here rather than where `Calm` reads them (one read site for any consumer, with the module as a variable), so that the settings pages list them
   Settings.declare_key([Bonfire.Files.RemoteMediaPresets, :preset],

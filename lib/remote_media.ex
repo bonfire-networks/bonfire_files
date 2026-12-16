@@ -14,6 +14,12 @@ defmodule Bonfire.Files.RemoteMedia do
   # set with it when a media provider is to store the row (`:fasp_cache`), so a page links to our `/files/redir` URL for it without asking the presets again
   @provider_key "remote_media_pending_provider"
 
+  # kept in a row's metadata when whoever saved it chose that its file stays at its origin (eg. an import whose "download images" box was left unticked)
+  @stays_link_key "remote_media_stays_link"
+
+  @doc "The metadata key a row carries (set to `true`, saved with the row) when whoever saved it chose to keep it as a link to its origin: `mark_pending/2` leaves such a row alone, so a page loads the file from its origin whatever the presets say. Limit: it stops only the marking of a page, not `queue/2` or `queue_local/2`, which the caller doesn't call for such a row."
+  def stays_link_key, do: @stays_link_key
+
   # rows of an older id than this instance's cutoff were made before the presets existed, and nothing queued a job for them
   @cutoff_key :remote_media_presets_since
 
@@ -110,13 +116,14 @@ defmodule Bonfire.Files.RemoteMedia do
   def needs_file?(_), do: false
 
   @doc """
-  Marks, in memory only, each row (or each of a list of them) that is to be stored here and is not yet, so that a page shows it as a link to its origin (see `pending?/1`): it needs a file, was made after this instance recorded its cutoff, and the presets keep it here in the `scope` of the object it is shown with. A nil or unknown scope marks nothing.
+  Marks, in memory only, each row (or each of a list of them) that is to be stored here and is not yet, so that a page shows it as a link to its origin (see `pending?/1`): it needs a file, was made after this instance recorded its cutoff, and the presets keep it here in the `scope` of the object it is shown with. A nil or unknown scope marks nothing, and so does a row that carries `stays_link_key/0` (its saver chose to keep it as a link).
   """
   def mark_pending(media, scope) when is_list(media),
     do: Enum.map(media, &mark_pending(&1, scope))
 
   def mark_pending(%Media{} = media, scope) do
     with true <- needs_file?(media),
+         false <- stays_link?(media),
          decision when decision in [:local_cache, :fasp_cache] <-
            RemoteMediaPresets.decision(scope, media),
          true <- Bonfire.Common.Settings.IdCutoffs.after?(@cutoff_key, media.id) do
@@ -137,6 +144,9 @@ defmodule Bonfire.Files.RemoteMedia do
     do: %{row | media: mark_pending(media, scope)}
 
   def mark_pending(other, _scope), do: other
+
+  defp stays_link?(%Media{metadata: %{} = metadata}), do: metadata[@stays_link_key] == true
+  defp stays_link?(_), do: false
 
   @doc "Whether a row was marked by `mark_pending/2` and still has no file."
   def pending?(%Media{metadata: %{@pending_key => true}} = media), do: needs_file?(media)
