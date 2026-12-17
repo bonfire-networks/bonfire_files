@@ -111,7 +111,7 @@ defmodule Bonfire.Files.FaspHookTest do
         "hook" => "create",
         "data" => %{
           "id" => 4242,
-          "activityPubId" => "https://mocked.local/pub/1234",
+          "activitypubId" => "https://mocked.local/pub/1234",
           "status" => "ok"
         }
       })

@@ -1293,7 +1293,9 @@ defmodule Bonfire.Files.Media do
                  current_user,
                  url,
                  meta
-               ], fallback_return: nil) do
+               ],
+               fallback_return: nil
+             ) do
           {:ok, event} when is_struct(event) -> event
           _ -> save_preview(current_user, url, meta, opts)
         end

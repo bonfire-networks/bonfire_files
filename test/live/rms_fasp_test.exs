@@ -249,10 +249,8 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert media.content_length > 0
     assert is_binary(media.content_digest)
 
-    # the provider's older keys of Q16 b
-    # rms_fasp with webhooks (#34) sends `activityPubId`, before it `activityPub.id`
-    assert log =~ ~s(older key "activityPubId")
-    assert log =~ ~s(older key "originalURL")
+    # rms_fasp sends the spec's `activitypubId` and `originalUrl`: no older key is read
+    refute log =~ "older key"
     # rms_fasp sends the id as a JSON number, the client reads it as a string (Q454 a)
     assert log =~ "integer"
   end
