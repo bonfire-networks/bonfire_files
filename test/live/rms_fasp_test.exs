@@ -158,7 +158,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert peer.remote_id != ""
     assert peer.base_url == url <> "/fasp"
 
-    assert {:ok, offered} = Client.offered_capabilities(peer.local_id, @opts)
+    assert {:ok, offered, _info} = Client.offered_capabilities(peer.local_id, @opts)
     assert %{"id" => "rms"} = Enum.find(offered, &(&1["id"] == "rms"))
   end
 
@@ -196,7 +196,7 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert [^local_id] = peers |> Enum.map(& &1.id) |> Enum.filter(&(&1 == local_id))
   end
 
-  test "features: the content types and the image representation, with the older key's warning",
+  test "features: the content types and the image representation, with no older key",
        %{url: url, ids: ids} do
     peer = activated_peer!(url, ids)
 
@@ -211,9 +211,8 @@ defmodule Bonfire.Files.Live.RmsFaspTest do
     assert %{type: "image"} in features.representations
     assert is_list(features.content_security_policy_hosts)
 
-    # rms_fasp still sends the older draft's `mediaType` for the representation (Q16 b)
-    assert log =~ ~s(older key "mediaType")
-    assert log =~ url
+    # rms_fasp sends the spec's `type` for the representation, not the older draft's `mediaType`
+    refute log =~ "older key"
   end
 
   test "namespace", %{url: url, ids: ids} do
