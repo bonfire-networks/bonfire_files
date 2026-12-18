@@ -243,4 +243,15 @@ defmodule Bonfire.Files.LinkTypeTest do
              "other" => %{"citation_doi" => "10.1234/abcd"}
            }) == "research"
   end
+
+  # a fetch gives atom keys for each source: the DOI in a page's tags or in its oEmbed must still be found
+  test "a paper is research by its DOI, as a fetch gives its metadata" do
+    assert Files.link_type("https://example.org/a-paper", %{
+             other: %{"citation_doi" => "10.1234/abcd"}
+           }) == "research"
+
+    assert Files.link_type("https://example.org/a-paper", %{
+             oembed: %{"type" => "link", "DOI" => "10.1234/abcd"}
+           }) == "research"
+  end
 end
