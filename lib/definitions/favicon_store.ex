@@ -25,7 +25,7 @@ defmodule Bonfire.Files.FaviconStore do
   end
 
   def favicon_url(url, opts) when is_binary(url) and url != "",
-    do: cached_or_fetch("https://#{url}", opts)
+    do: favicon_url("https://" <> url, opts)
 
   def favicon_url(_, _), do: nil
 
