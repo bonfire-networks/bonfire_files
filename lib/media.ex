@@ -605,7 +605,7 @@ defmodule Bonfire.Files.Media do
     # `ed`, since AS2 lets `image` be an array of Images and returning the Image object rather than its url would hand back a map where a URL string is expected
     # a received AS2 object keeps its cover under `json_ld`, since that is where the whole object is stored
     # Unfurl nests `twitter:image:alt` / `og:image:alt` under the image, which then becomes a `%{"url", "alt"}` map (or `%{"alt"}` alone), so these go through `extract_ap_icon_url/1` too
-    e(media, :metadata, "oembed", "thumbnail_url", nil) ||
+    extract_ap_icon_url(e(media, :metadata, "oembed", "thumbnail_url", nil)) ||
       extract_ap_icon_url(e(media, :metadata, "twitter", "image", nil)) ||
       extract_ap_icon_url(e(media, :metadata, "facebook", "image", nil)) ||
       extract_ap_icon_url(e(media, :metadata, "image", nil)) ||
@@ -613,10 +613,10 @@ defmodule Bonfire.Files.Media do
       extract_ap_icon_url(e(media, :metadata, "icon", nil)) ||
       extract_ap_icon_url(ed(media, :metadata, "json_ld", "icon", nil)) ||
       extract_ap_icon_url(e(media, :metadata, "preview", nil)) ||
-      e(media, :metadata, "other", "msapplication-TileImage", nil) ||
-      e(media, :metadata, "other", "apple-touch-icon", nil) ||
-      e(media, :metadata, "other", "og:image", nil) ||
-      e(media, :metadata, "other", "og:image:url", nil) ||
+      extract_ap_icon_url(e(media, :metadata, "other", "msapplication-TileImage", nil)) ||
+      extract_ap_icon_url(e(media, :metadata, "other", "apple-touch-icon", nil)) ||
+      extract_ap_icon_url(e(media, :metadata, "other", "og:image", nil)) ||
+      extract_ap_icon_url(e(media, :metadata, "other", "og:image:url", nil)) ||
       Bonfire.Common.Media.thumbnail_url(media)
   end
 
