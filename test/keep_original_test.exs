@@ -482,22 +482,38 @@ defmodule Bonfire.Files.KeepOriginalTest do
           for other <- @strip_tools -- [tool],
               do: Process.put([:bonfire_files, :choose_executable, other], false)
 
+          # what the installed tool leaves of the location, through the same strip and check the upload uses: some versions keep it (exiftool 13.50 keeps an APNG's, 13.68 removes it), and the upload must then refuse the file rather than store where it was made
+          location_left? =
+            case Bonfire.Files.MediaEdit.strip_to_file(path, Path.basename(path)) do
+              {:ok, copy} ->
+                left = Bonfire.Files.LocationMetadata.find(copy)
+                File.rm(copy)
+                not is_nil(left)
+
+              _ ->
+                false
+            end
+
           # only this tool is on for the check of the location too, which the upload makes at the end
-          assert {:ok, _} =
-                   Files.upload(ImageUploader, creator, %{
-                     path: path,
-                     filename: Path.basename(path)
-                   })
+          upload = Files.upload(ImageUploader, creator, %{path: path, filename: Path.basename(path)})
 
-          assert stripped = Enum.find(stored_bins(creator), &same_pixels?(kind, &1, original)),
-                 "no stored file has the pixels of the upload"
+          if location_left? do
+            assert {:error, %Bonfire.Fail{code: :location_metadata}} = upload
+          else
+            assert {:ok, _} = upload
 
-          refute stripped == original
+            assert stripped =
+                     Enum.find(stored_bins(creator), &same_pixels?(kind, &1, original)),
+                   "no stored file has the pixels of the upload"
 
-          assert nil ==
-                   Bonfire.Files.EmbeddedMetadata.find(write_tmp(stripped, Path.extname(path)))
+            refute stripped == original
 
-          if icc?(kind, original), do: assert(icc?(kind, stripped), "the colour profile is gone")
+            assert nil ==
+                     Bonfire.Files.EmbeddedMetadata.find(write_tmp(stripped, Path.extname(path)))
+
+            if icc?(kind, original),
+              do: assert(icc?(kind, stripped), "the colour profile is gone")
+          end
         end
       end
     end
