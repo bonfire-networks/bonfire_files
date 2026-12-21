@@ -495,7 +495,8 @@ defmodule Bonfire.Files.KeepOriginalTest do
             end
 
           # only this tool is on for the check of the location too, which the upload makes at the end
-          upload = Files.upload(ImageUploader, creator, %{path: path, filename: Path.basename(path)})
+          upload =
+            Files.upload(ImageUploader, creator, %{path: path, filename: Path.basename(path)})
 
           if location_left? do
             assert {:error, %Bonfire.Fail{code: :location_metadata}} = upload
