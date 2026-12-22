@@ -39,7 +39,7 @@ defmodule Bonfire.Files.Web.UploadRedirectController do
   end
 
   def call(conn, _params) do
-    Plug.Conn.send_resp(conn, 404, l("Not found"))
+    Plug.Conn.send_resp(conn, 404, l("Not Found"))
   end
 
   # a URL: redirect. `{:temporary, url}`: redirect, for now only (a media provider is not serving the media yet, or its URL can't be built), so a client may keep it only for a short time. `:preparing`: a placeholder image instead, as the provider is still preparing the media. Anything else: no URL
