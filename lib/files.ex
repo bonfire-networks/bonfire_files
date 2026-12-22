@@ -1948,7 +1948,8 @@ defmodule Bonfire.Files do
       "type" => "Image",
       "mediaType" => media.media_type,
       "url" => origin_url_if_held(media) || permanent_url(Bonfire.Files.ImageUploader, media),
-      "name" => Media.media_alt(media),
+      # always a string, as Mobilizon drops an image whose `name` is not one. Empty rather than a file name, which would be read out as the alt text
+      "name" => Media.media_alt(media) || "",
       "blurhash" => Bonfire.Files.Blurred.blurhash_cached(media)
     }
     |> maybe_put_size(media)
@@ -2370,8 +2371,7 @@ defmodule Bonfire.Files do
 
   # an `Image`, `Video`, `Audio` or `Document` with no `mediaType`: the type its file's extension gives, so it gets the uploader for that type. Without one (eg. a Bluesky blob), an `Image`, `Video` or `Audio` is of its kind, with the exact type left to the fetch of the file. Anything else keeps its ActivityStreams type (which no uploader takes, so it isn't saved)
   defp ap_attachment_media_type(attachment, url),
-    do:
-      media_type_from_path(url) || media_type_of_kind(attachment["type"]) || attachment["type"]
+    do: media_type_from_path(url) || media_type_of_kind(attachment["type"]) || attachment["type"]
 
   defp media_type_of_kind("Image"), do: "image/*"
   defp media_type_of_kind("Video"), do: "video/*"
