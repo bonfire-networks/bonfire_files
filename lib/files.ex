@@ -679,7 +679,18 @@ defmodule Bonfire.Files do
     Types.uid(creator)
   end
 
+  @doc """
+  The definition (uploader) for a file of the `media_type` in `file_info`, or `{:error, reason}` for a type no definition takes. `module` is used instead of the document definition, and when `file_info` has no `media_type`.
+
+  `image/*`, `video/*` and `audio/*` are what a remote file has when only its kind is known (see `ap_receive_attachments/3`): they give the image, video and document definition, whose checks on the fetched file then decide whether it is taken, and what its type is. Limit: audio has no definition of its own, so a file of kind `audio/*` is stored if it is of any type the document definition takes (eg. a PDF).
+  """
   def definition_module(module \\ nil, file_info)
+
+  def definition_module(_fallback, %{media_type: "image/*"}), do: Bonfire.Files.ImageUploader
+  def definition_module(_fallback, %{media_type: "video/*"}), do: Bonfire.Files.VideoUploader
+
+  def definition_module(fallback, %{media_type: "audio/*"}),
+    do: fallback || Bonfire.Files.DocumentUploader
 
   def definition_module(fallback, %{media_type: media_type}) when not is_nil(media_type) do
     cond do
@@ -2207,6 +2218,13 @@ defmodule Bonfire.Files do
     end
   end
 
+  @doc """
+  Media for the attachments of an incoming AS2 object: `attachments` is one or a list of them, and the second argument is the primary image (an attachment or its URL), or `true`/`false` to say whether `attachments` are primary images.
+
+  Each file is kept as a link to its origin: nothing is downloaded here (a `Link` with no text is unfurled). Its type is its `mediaType`, else the one its extension gives. An `Image`, `Video` or `Audio` with neither is `image/*`, `video/*` or `audio/*`, and gets its real type if its file is stored here (see `cache_remote/2`).
+
+  Limit: what a URL answers is only checked when the file is fetched, so a link whose file is never stored here (eg. public media that stays at its origin) keeps the kind the sender said, even if the URL is not such a file, and one refused at the fetch stays a link.
+  """
   def ap_receive_attachments(creator, primary_image, attachments)
       when is_binary(primary_image) or is_map(primary_image) do
     attachments = List.wrap(attachments)
@@ -2350,9 +2368,15 @@ defmodule Bonfire.Files do
     if link_text?(attachment), do: "link", else: media_type_from_path(url) || "remote"
   end
 
-  # an `Image`, `Video`, `Audio` or `Document` with no `mediaType`: the type its file's extension gives, so it gets the uploader for that type, else its ActivityStreams type (which no uploader takes, so it isn't saved)
+  # an `Image`, `Video`, `Audio` or `Document` with no `mediaType`: the type its file's extension gives, so it gets the uploader for that type. Without one (eg. a Bluesky blob), an `Image`, `Video` or `Audio` is of its kind, with the exact type left to the fetch of the file. Anything else keeps its ActivityStreams type (which no uploader takes, so it isn't saved)
   defp ap_attachment_media_type(attachment, url),
-    do: media_type_from_path(url) || attachment["type"]
+    do:
+      media_type_from_path(url) || media_type_of_kind(attachment["type"]) || attachment["type"]
+
+  defp media_type_of_kind("Image"), do: "image/*"
+  defp media_type_of_kind("Video"), do: "video/*"
+  defp media_type_of_kind("Audio"), do: "audio/*"
+  defp media_type_of_kind(_), do: nil
 
   defp media_type_from_path(url) when is_binary(url) do
     case URI.parse(url).path do

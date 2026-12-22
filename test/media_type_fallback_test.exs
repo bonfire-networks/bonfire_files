@@ -127,6 +127,30 @@ defmodule Bonfire.Files.MediaTypeFallbackTest do
       assert media.media_type == "image/jpeg"
     end
 
+    test "an Image, Video or Audio with no media type or extension is a file of that kind, of a type not yet known" do
+      url = "https://pds.example.test/xrpc/com.atproto.sync.getBlob?did=did:plc:a&cid="
+
+      for {type, media_type} <- [
+            {"Image", "image/*"},
+            {"Video", "video/*"},
+            {"Audio", "audio/*"}
+          ] do
+        media = receive_attachment(%{"type" => type, "url" => url <> type, "name" => "alt text"})
+
+        assert media.media_type == media_type
+        assert media.metadata["alt"] == "alt text"
+        # so it is stored here when the presets say to
+        assert Bonfire.Files.RemoteMedia.needs_file?(media)
+      end
+    end
+
+    test "a Document with no media type or extension is still not saved" do
+      assert [] ==
+               Bonfire.Files.ap_receive_attachments(fake_user!(), false, [
+                 %{"type" => "Document", "url" => "https://pds.example.test/blob/1"}
+               ])
+    end
+
     test "control: a given media type is kept" do
       assert receive_attachment(%{
                "type" => "Document",
