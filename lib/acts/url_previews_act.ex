@@ -68,9 +68,30 @@ defmodule Bonfire.Files.Acts.URLPreviews do
             |> debug("split media and quotes")
             |> case do
               {media_objects, quote_objects} ->
-                epic
-                |> Epic.assign(media_key, media_objects)
-                |> Epic.assign(quotes_key, quote_objects)
+                epic = Epic.assign(epic, media_key, media_objects)
+                attrs = attrs(epic, act)
+
+                cond do
+                  not from_remote?(epic, attrs) ->
+                    Epic.assign(epic, quotes_key, quote_objects)
+
+                  # a remote post that says what it quotes only links to anything else in its text
+                  quote_objects == [] or e(attrs, :declares_quotes, nil) == true ->
+                    epic
+
+                  # else a link is a quote when the policy of what it links to allows it, or there is none. Its author is not asked, as that is up to the instance of who linked to it
+                  true ->
+                    Epic.assign(
+                      epic,
+                      :approved_quotes,
+                      maybe_apply(
+                        Bonfire.Social.Quotes,
+                        :quotable_by,
+                        [current_user, quote_objects],
+                        fallback_return: []
+                      )
+                    )
+                end
             end
 
           %Changeset{valid?: false} = changeset ->
@@ -83,6 +104,15 @@ defmodule Bonfire.Files.Acts.URLPreviews do
         end
     end
   end
+
+  # attrs made from an AP object say `local: false`, also for what our own user posted from an app through the C2S API, whose AP object is local
+  defp from_remote?(epic, attrs) do
+    e(attrs, :local, nil) == false and
+      not match?(%{local: true}, epic.assigns[:options][:ap_object])
+  end
+
+  defp attrs(epic, act),
+    do: Keyword.get(epic.assigns[:options], Keyword.get(act.options, :attrs, :post_attrs), %{})
 
   # defp assign_medias(epic, act, _on, meta_key, data) do
   #   smart(epic, act, data, "found #{meta_key}")
