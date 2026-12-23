@@ -1791,8 +1791,9 @@ defmodule Bonfire.Files.Media do
            fallback_return: nil
          )
          |> debug("fetched using AP within Unfurl") do
-      {:ok, %{status: status_code, body: body} = response} ->
-        {:ok, body, status_code, Unfurl.Fetcher.content_type(response)}
+      {:ok, %{status: status_code} = response} ->
+        {:ok, Unfurl.Fetcher.decode_body(response), status_code,
+         Unfurl.Fetcher.content_type(response)}
 
       {:ok, object} when is_struct(object) ->
         {:ok, object, 200}
