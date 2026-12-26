@@ -101,7 +101,8 @@ defmodule Bonfire.Files.EmojiUploader do
         !emoji[:archived],
         url = emoji[:url] || Bonfire.Common.Media.emoji_url(emoji) do
       shortcode = to_string(shortcode)
-      %{name: emoji[:label] || shortcode, shortcode: shortcode, url: url}
+      # a label saved before `put_setting/3` kept it as text can be an atom or a number
+      %{name: to_string(emoji[:label] || shortcode), shortcode: shortcode, url: url}
     end
     |> with_unique_names()
     |> Enum.sort_by(&String.downcase(&1.name))
@@ -167,8 +168,9 @@ defmodule Bonfire.Files.EmojiUploader do
   #   %{id: media_id, label: metadata[:label], file: file}
   # end
 
+  # `put_raw` because `put` would turn a label such as "42", "true" or "party" into a number, a boolean or an existing atom
   def put_setting(metadata, setting, opts) do
-    Bonfire.Common.Settings.put(
+    Bonfire.Common.Settings.put_raw(
       [:custom_emoji, metadata.shortcode],
       setting,
       opts
@@ -180,7 +182,8 @@ defmodule Bonfire.Files.EmojiUploader do
 
     if setting do
       updated = Map.put(setting, :archived, true)
-      Bonfire.Common.Settings.put([:custom_emoji, shortcode], updated, user_or_scope)
+      # `put_raw` keeps the label as text, see `put_setting/3`
+      Bonfire.Common.Settings.put_raw([:custom_emoji, shortcode], updated, user_or_scope)
     end
   end
 
@@ -206,7 +209,9 @@ defmodule Bonfire.Files.EmojiUploader do
         # FIXME: actually remove the entry
         updated_emojis = Map.update(emojis, shortcode, %{}, fn _ -> :deleted end)
 
-        Bonfire.Common.Settings.put(:custom_emoji, updated_emojis, user_or_scope)
+        # only this entry is written, so the other emojis stay as stored, and only if it exists, since the shortcode comes from the client
+        if setting,
+          do: Bonfire.Common.Settings.put([:custom_emoji, shortcode], :deleted, user_or_scope)
 
         updated_emojis
     end

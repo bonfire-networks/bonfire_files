@@ -57,6 +57,64 @@ defmodule Bonfire.Files.EmojiAvailableTest do
              me |> EmojiUploader.available() |> Enum.map(& &1.name)
   end
 
+  # labels that `Settings.put/3` would turn into a boolean, a number and an atom
+  defp with_convertible_labels(user) do
+    # named here so that the atom exists, whatever else is loaded
+    assert is_atom(:party)
+
+    for label <- ["true", "42", "party"], reduce: user do
+      user ->
+        {:ok, settings} =
+          label
+          |> EmojiUploader.prepare_meta("e_#{label}")
+          |> EmojiUploader.put_setting(%{label: label, url: "/#{label}.png"}, current_user: user)
+
+        current_user(settings)
+    end
+  end
+
+  defp reload(user), do: Bonfire.Me.Users.get_current(user.id)
+
+  defp stored_label(user, shortcode),
+    do: Settings.get([:custom_emoji, shortcode], nil, user)[:label]
+
+  test "keeps labels as text, also when they look like a number, a boolean or an atom" do
+    me = with_convertible_labels(fake_user!())
+
+    for user <- [me, reload(me)] do
+      assert ["true", "42", "party"] =
+               Enum.map([":e_true:", ":e_42:", ":e_party:"], &stored_label(user, &1))
+
+      assert ["42", "party", "true"] = user |> EmojiUploader.available() |> Enum.map(& &1.name)
+    end
+  end
+
+  test "archiving or deleting an emoji keeps the labels as text" do
+    me = fake_user!() |> with_convertible_labels() |> reload()
+
+    EmojiUploader.archive_emoji(nil, ":e_42:", me)
+    me = reload(me)
+    assert Settings.get([:custom_emoji, ":e_42:"], nil, me)[:archived] == true
+
+    EmojiUploader.delete_emoji_permanently(nil, ":e_true:", me, current_user: me)
+    me = reload(me)
+    assert Settings.get([:custom_emoji, ":e_true:"], nil, me) == :deleted
+
+    assert stored_label(me, ":e_42:") == "42"
+    assert stored_label(me, ":e_party:") == "party"
+    assert ["party"] = me |> EmojiUploader.available() |> Enum.map(& &1.name)
+  end
+
+  test "lists emojis whose label was stored as an atom or a number" do
+    Process.put([:bonfire, :custom_emoji], %{
+      ":a:" => %{label: :party, url: "/a.png"},
+      ":b:" => %{label: 42, url: "/b.png"}
+    })
+
+    assert ["42", "party"] =
+             fake_user!() |> EmojiUploader.available() |> Enum.map(& &1.name)
+  end
+
   test "leaves out archived and deleted emojis" do
     me = fake_user!() |> add_emoji("Kept", "kept") |> add_emoji("Archived", "archived")
 
