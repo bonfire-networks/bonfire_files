@@ -94,6 +94,30 @@ defmodule Bonfire.Files.EmojiUploader do
   def list(scope_or_opts),
     do: Bonfire.Common.Settings.get(:custom_emoji, nil, scope_or_opts)
 
+  @doc "The custom emojis to offer in a picker, by name: the ones `list/1` returns, without the archived and deleted ones."
+  def available(scope_or_opts) do
+    # the settings return an emoji as a map, or as a keyword list once they were changed in this session
+    for {shortcode, emoji} when is_map(emoji) or is_list(emoji) <- list(scope_or_opts) || %{},
+        !emoji[:archived],
+        url = emoji[:url] || Bonfire.Common.Media.emoji_url(emoji) do
+      shortcode = to_string(shortcode)
+      %{name: emoji[:label] || shortcode, shortcode: shortcode, url: url}
+    end
+    |> with_unique_names()
+    |> Enum.sort_by(&String.downcase(&1.name))
+  end
+
+  # a picker tells emojis apart by name, ignoring case: of two with the same label, it would show and insert only one
+  defp with_unique_names(emojis) do
+    uses = Enum.frequencies_by(emojis, &String.downcase(&1.name))
+
+    Enum.map(emojis, fn %{name: name, shortcode: shortcode} = emoji ->
+      if uses[String.downcase(name)] > 1,
+        do: %{emoji | name: "#{name} #{shortcode}"},
+        else: emoji
+    end)
+  end
+
   def list_for(:instance), do: Bonfire.Common.Config.get(:custom_emoji, nil)
 
   def list_for(scope_or_opts),
