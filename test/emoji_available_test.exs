@@ -124,7 +124,8 @@ defmodule Bonfire.Files.EmojiAvailableTest do
     me = current_user(settings)
     {:ok, settings} = Settings.put([:custom_emoji, ":gone:"], :deleted, current_user: me)
 
-    assert ["Kept"] = settings |> current_user() |> EmojiUploader.available() |> Enum.map(& &1.name)
+    assert ["Kept"] =
+             settings |> current_user() |> EmojiUploader.available() |> Enum.map(& &1.name)
   end
 
   test "is empty for someone without custom emojis, and for a guest" do
