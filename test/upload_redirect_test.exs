@@ -133,4 +133,10 @@ defmodule Bonfire.Files.UploadRedirectTest do
       assert conn.status == 404
     end
   end
+
+  test "a link that names a storage but no file is not found" do
+    for path <- ["/files/redir/local", "/files/redir/local/", "/files/redir/f/target/local"] do
+      assert get(build_conn(), path).status == 404, "expected #{path} to be not found"
+    end
+  end
 end

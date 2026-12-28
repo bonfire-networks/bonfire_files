@@ -25,7 +25,8 @@ defmodule Bonfire.Files.Web.UploadRedirectController do
     end)
   end
 
-  def call(%{params: %{"path" => path} = params} = conn, _params) do
+  # the path is empty for a link that names a storage but no file
+  def call(%{params: %{"path" => path} = params} = conn, _params) when path != [] do
     path
     |> maybe_redirect_url(params["storage"])
     |> respond(conn, fn ->
