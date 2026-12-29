@@ -94,7 +94,9 @@ defmodule Bonfire.Files.URLPreviewPlayerDiscoveryTest do
   end
 
   test "control: a Twitter card player stored as a plain URL is read, and a page without one has none" do
-    assert @player == Media.twitter_player_url(%{metadata: %{"twitter" => %{"player" => @player}}})
+    assert @player ==
+             Media.twitter_player_url(%{metadata: %{"twitter" => %{"player" => @player}}})
+
     assert nil == Media.twitter_player_url(%{metadata: %{"twitter" => %{"card" => "summary"}}})
   end
 

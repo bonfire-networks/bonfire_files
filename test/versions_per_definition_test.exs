@@ -74,7 +74,8 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
         assert %{"id" => id} =
                  map =
                  stringify(
-                   media.file.metadata[version] || media.file.metadata[String.to_existing_atom(version)]
+                   media.file.metadata[version] ||
+                     media.file.metadata[String.to_existing_atom(version)]
                  )
 
         path = stored_path(media, String.to_existing_atom(version))
