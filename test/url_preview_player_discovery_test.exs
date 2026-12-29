@@ -88,7 +88,14 @@ defmodule Bonfire.Files.URLPreviewPlayerDiscoveryTest do
     assert [%Media{}] = Media.maybe_fetch_and_save(fake_user!(), [@url])
     {:ok, media} = Media.get_by_url(@url)
 
-    assert @player == get_in(media.metadata, ["twitter", "player"]) || media.metadata["twitter"]
+    # the page also gives the player's height, so Unfurl nests both in a map
+    assert %{"url" => @player, "height" => "400"} = media.metadata["twitter"]["player"]
+    assert @player == Media.twitter_player_url(media)
+  end
+
+  test "control: a Twitter card player stored as a plain URL is read, and a page without one has none" do
+    assert @player == Media.twitter_player_url(%{metadata: %{"twitter" => %{"player" => @player}}})
+    assert nil == Media.twitter_player_url(%{metadata: %{"twitter" => %{"card" => "summary"}}})
   end
 
   test "control: a page declaring application/json+oembed still gets it" do

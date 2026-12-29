@@ -74,10 +74,10 @@ defmodule Bonfire.Files.VersionsPerDefinitionTest do
         assert %{"id" => id} =
                  map =
                  stringify(
-                   media.file.metadata[version] || media.file.metadata[String.to_atom(version)]
+                   media.file.metadata[version] || media.file.metadata[String.to_existing_atom(version)]
                  )
 
-        path = stored_path(media, String.to_atom(version))
+        path = stored_path(media, String.to_existing_atom(version))
         assert String.ends_with?(id, Path.basename(path))
         assert {^w, ^h} = MediaEdit.dimensions(path)
         assert map["width"] == w

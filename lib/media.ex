@@ -570,17 +570,25 @@ defmodule Bonfire.Files.Media do
   def og_video_url(%{metadata: metadata}), do: og_video_url(metadata)
 
   def og_video_url(%{} = metadata),
-    do: og_video_url_value(e(metadata, "facebook", "video", nil))
+    do: player_url_value(e(metadata, "facebook", "video", nil))
 
   def og_video_url(_), do: nil
 
-  defp og_video_url_value(url) when is_binary(url), do: url
+  @doc "A link's Twitter card `twitter:player` URL, from its media or metadata. Unfurl gives a plain URL, or a map when the page sets `twitter:player:width`, `twitter:player:height`…"
+  def twitter_player_url(%{metadata: metadata}), do: twitter_player_url(metadata)
 
-  defp og_video_url_value(%{} = video),
-    do: og_video_url_value(video["secure_url"]) || og_video_url_value(video["url"])
+  def twitter_player_url(%{} = metadata),
+    do: player_url_value(e(metadata, "twitter", "player", nil))
 
-  defp og_video_url_value([first | _]), do: og_video_url_value(first)
-  defp og_video_url_value(_), do: nil
+  def twitter_player_url(_), do: nil
+
+  defp player_url_value(url) when is_binary(url), do: url
+
+  defp player_url_value(%{} = player),
+    do: player_url_value(player["secure_url"]) || player_url_value(player["url"])
+
+  defp player_url_value([first | _]), do: player_url_value(first)
+  defp player_url_value(_), do: nil
 
   @doc """
   URL of the cover image for a media, resolved from the metadata we fetched for it.
@@ -1375,7 +1383,7 @@ defmodule Bonfire.Files.Media do
        not Bonfire.Common.URIs.url_only?(String.replace(title, ~r/^\s*(RE:\s*)+/i, ""))) or
       not is_nil(
         description(meta) || metadata_image_url(%{metadata: meta}) ||
-          og_video_url(meta) || e(meta, "twitter", "player", nil) ||
+          og_video_url(meta) || twitter_player_url(meta) ||
           e(meta, "oembed", "html", nil)
       )
   end

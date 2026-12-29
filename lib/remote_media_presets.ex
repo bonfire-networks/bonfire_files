@@ -72,8 +72,16 @@ defmodule Bonfire.Files.RemoteMediaPresets do
   # per kind, with no scope: where a public media is kept when its knob says `:fasp_cache` and no provider takes its type, and the declared size above which a media is loaded from its origin (`:none`: no limit)
   @fallbacks [:local_cache, :origin]
   @default_fallback :local_cache
-  @fallback_knobs for kind <- @kinds, do: :"fallback_#{kind}"
-  @max_size_knobs for kind <- @kinds, do: :"max_size_#{kind}"
+  @fallback_knob_of Map.new(@kinds, &{&1, :"fallback_#{&1}"})
+  @max_size_knob_of Map.new(@kinds, &{&1, :"max_size_#{&1}"})
+  @fallback_knobs for kind <- @kinds, do: @fallback_knob_of[kind]
+  @max_size_knobs for kind <- @kinds, do: @max_size_knob_of[kind]
+
+  # eg. `{:public, :image} => :public_image`
+  @scope_kind_knob_of for scope <- @scopes,
+                          kind <- @kinds,
+                          into: %{},
+                          do: {{scope, kind}, :"#{scope}_#{kind}"}
 
   # `:toggles` is read by the engine and stays empty: there are no Level 2 toggles
   @keys [preset: :preset, values: :values, toggles: :toggles]
@@ -89,7 +97,7 @@ defmodule Bonfire.Files.RemoteMediaPresets do
 
   defp scope_kind_knobs, do: for(scope <- @scopes, kind <- @kinds, do: knob(scope, kind))
 
-  defp knob(scope, kind), do: :"#{scope}_#{kind}"
+  defp knob(scope, kind), do: Map.fetch!(@scope_kind_knob_of, {scope, kind})
 
   @impl Calm
   def baseline do
@@ -209,8 +217,8 @@ defmodule Bonfire.Files.RemoteMediaPresets do
         effective = effective()
 
         effective[knob(scope, kind)]
-        |> origin_if_over_max_size(effective[:"max_size_#{kind}"], media)
-        |> fasp_if_provider(scope, effective[:"fallback_#{kind}"], media)
+        |> origin_if_over_max_size(effective[@max_size_knob_of[kind]], media)
+        |> fasp_if_provider(scope, effective[@fallback_knob_of[kind]], media)
     end
   end
 
@@ -224,7 +232,7 @@ defmodule Bonfire.Files.RemoteMediaPresets do
   def fallback(media) do
     case kind(media) do
       nil -> :origin
-      kind -> effective(:"fallback_#{kind}") || @default_fallback
+      kind -> effective(@fallback_knob_of[kind]) || @default_fallback
     end
   end
 

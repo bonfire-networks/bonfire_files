@@ -37,6 +37,8 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
   defp row(media_type, size),
     do: %Media{media_type: media_type, path: "https://other.local/a", metadata: %{"size" => size}}
 
+  defp knob(prefix, kind), do: String.to_existing_atom("#{prefix}_#{kind}")
+
   # the knobs of a scope and a kind: the fallback and max size knobs have no scope
   defp scope_kind_knobs(knobs_or_map) when is_map(knobs_or_map),
     do: Map.take(knobs_or_map, scope_kind_knobs(Map.keys(knobs_or_map)))
@@ -51,7 +53,7 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
   describe "knobs and baseline" do
     test "there is a knob per scope and kind" do
       assert scope_kind_knobs(RemoteMediaPresets.knobs()) |> Enum.sort() ==
-               for(scope <- @scopes, kind <- @kinds, do: :"#{scope}_#{kind}") |> Enum.sort()
+               for(scope <- @scopes, kind <- @kinds, do: knob(scope, kind)) |> Enum.sort()
 
       assert length(scope_kind_knobs(RemoteMediaPresets.knobs())) == 12
     end
@@ -59,7 +61,7 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
     test "there is also a fallback knob and a max size knob per kind, with no scope" do
       assert (RemoteMediaPresets.knobs() -- scope_kind_knobs(RemoteMediaPresets.knobs()))
              |> Enum.sort() ==
-               for(prefix <- [:fallback, :max_size], kind <- @kinds, do: :"#{prefix}_#{kind}")
+               for(prefix <- [:fallback, :max_size], kind <- @kinds, do: knob(prefix, kind))
                |> Enum.sort()
 
       assert length(RemoteMediaPresets.knobs()) == 20
@@ -69,8 +71,8 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       baseline = RemoteMediaPresets.baseline()
 
       for kind <- @kinds do
-        assert baseline[:"fallback_#{kind}"] == :local_cache
-        assert baseline[:"max_size_#{kind}"] == :none
+        assert baseline[knob(:fallback, kind)] == :local_cache
+        assert baseline[knob(:max_size, kind)] == :none
       end
     end
 
@@ -78,9 +80,9 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       baseline = RemoteMediaPresets.baseline()
 
       for kind <- @kinds do
-        assert baseline[:"direct_#{kind}"] == :local_cache
-        assert baseline[:"non_public_#{kind}"] == :local_cache
-        assert baseline[:"public_#{kind}"] == :origin
+        assert baseline[knob(:direct, kind)] == :local_cache
+        assert baseline[knob(:non_public, kind)] == :local_cache
+        assert baseline[knob(:public, kind)] == :origin
       end
     end
 
@@ -149,8 +151,8 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
         effective = effective(preset)
 
         for kind <- @kinds do
-          assert effective[:"fallback_#{kind}"] == :local_cache
-          assert effective[:"max_size_#{kind}"] == :none
+          assert effective[knob(:fallback, kind)] == :local_cache
+          assert effective[knob(:max_size, kind)] == :none
         end
       end
     end
@@ -160,9 +162,9 @@ defmodule Bonfire.Files.RemoteMediaPresetsTest do
       effective = effective(:private)
 
       for kind <- @kinds do
-        assert effective[:"direct_#{kind}"] == :local_cache
-        assert effective[:"non_public_#{kind}"] == :local_cache
-        assert effective[:"public_#{kind}"] == :origin
+        assert effective[knob(:direct, kind)] == :local_cache
+        assert effective[knob(:non_public, kind)] == :local_cache
+        assert effective[knob(:public, kind)] == :origin
       end
     end
 

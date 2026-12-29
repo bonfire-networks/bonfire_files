@@ -1,5 +1,6 @@
 if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
   defmodule Bonfire.Files.GraphQL do
+    use Bonfire.Common.Localise
     import Untangle
 
     @uploader_fields %{
@@ -43,7 +44,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
           "Bonfire.Files.GraphQL.upload - attempt to upload: #{inspect(field_name)} - #{inspect(content_input)}"
         )
 
-        case Bonfire.Files.upload(uploader, creator, content_input, %{}) do
+        case upload_file_or_url(uploader, creator, content_input) do
           {:ok, media} ->
             field_id_name = String.to_existing_atom("#{field_name}_id")
             {:cont, Map.put(acc, field_id_name, media.id)}
@@ -61,5 +62,15 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
         {:cont, acc}
       end
     end
+
+    defp upload_file_or_url(uploader, creator, "http" <> _ = url),
+      do: Bonfire.Files.upload(uploader, creator, url, %{})
+
+    # `Files.upload/4` would read any other string as a path on the server's own disk
+    defp upload_file_or_url(_uploader, _creator, path) when is_binary(path),
+      do: {:error, l("This must be a URL or a file.")}
+
+    defp upload_file_or_url(uploader, creator, file),
+      do: Bonfire.Files.upload(uploader, creator, file, %{})
   end
 end
