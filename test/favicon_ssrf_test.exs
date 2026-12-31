@@ -83,7 +83,10 @@ defmodule Bonfire.Files.FaviconSSRFTest do
     allow!(url)
 
     %{"sig" => sig} =
-      app_link("https://example.com/") |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      app_link("https://never-cached.local/")
+      |> URI.parse()
+      |> Map.get(:query)
+      |> URI.decode_query()
 
     conn = get(conn, "/files/favicon?" <> URI.encode_query(%{"url" => url, "sig" => sig}))
 
