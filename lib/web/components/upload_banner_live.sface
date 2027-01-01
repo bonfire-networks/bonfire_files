@@ -4,7 +4,33 @@
   phx-submit="Bonfire.Files:save"
   phx-target={@myself}
 >
-  {#if @compact}
+  {#if @camera_button}
+    <div
+      data-id="upload_banner"
+      phx-drop-target={@uploads.banner.ref}
+      class={@container_class}
+      style={"background-image: url('#{@src || Media.banner_url(@object)}?v=#{System.system_time(:second)}')"}
+    >
+      <label
+        for={@uploads.banner.ref}
+        class="group absolute inset-0 cursor-pointer rounded-[inherit] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+      >
+        <span class="absolute right-3 top-3 grid size-9 place-items-center rounded-full bg-black/60 text-white transition-colors group-hover:bg-black/80">
+          <span :if={Bonfire.Files.LiveHandler.uploading?(@uploads.banner)} class="loading loading-spinner loading-xs" />
+          <#Icon :if={!Bonfire.Files.LiveHandler.uploading?(@uploads.banner)} iconify="carbon:camera" class="size-4.5" />
+        </span>
+        <span class="sr-only">{l("Upload a background image")}</span>
+        <Phoenix.Component.live_file_input upload={@uploads.banner} class="sr-only" />
+      </label>
+      {#for entry <- @uploads.banner.entries}
+        <p
+          :for={err <- upload_errors(@uploads.banner, entry)}
+          role="alert"
+          class="absolute left-3 right-14 top-3 rounded-field bg-base-100 px-3 py-2 type-meta text-error"
+        >{Bonfire.Files.LiveHandler.upload_error_message(err)}</p>
+      {/for}
+    </div>
+  {#elseif @compact}
     <div class="flex flex-wrap items-center gap-2" phx-drop-target={@uploads.banner.ref}>
       <div
         data-id="upload_banner"
@@ -21,7 +47,7 @@
       </label>
       {#for entry <- @uploads.banner.entries}
         <span :if={!entry.done?} class="text-sm text-muted">{entry.progress}%</span>
-        <p :for={err <- upload_errors(@uploads.banner, entry)} role="alert" class="text-sm text-error">{upload_error_to_string(err)}</p>
+        <p :for={err <- upload_errors(@uploads.banner, entry)} role="alert" class="text-sm text-error">{Bonfire.Files.LiveHandler.upload_error_message(err)}</p>
       {/for}
     </div>
   {#else}
@@ -57,7 +83,7 @@
                       stroke-width="2"
                       d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
                     /></svg>
-                  <span>{upload_error_to_string(err)}</span>
+                  <span>{Bonfire.Files.LiveHandler.upload_error_message(err)}</span>
                 </div>
               {/for}
             {#else}

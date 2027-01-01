@@ -7,6 +7,9 @@ defmodule Bonfire.Files.Web.UploadIconLive do
   prop boundary_verb, :atom, default: :edit
   prop set_field, :any, default: nil
   prop set_fn, :any, default: nil
+
+  @doc "Called with the kind of upload (`:icon`) and whether a file is on its way, whenever that may have changed, eg. for a page to wait for it before leaving."
+  prop uploading_fn, :any, default: nil
   prop uploader, :any, default: Bonfire.Files.IconUploader
 
   # options passed to the upload, as a map (a keyword list does not go through the props of a Surface component), eg. `%{metadata_check: :location}` (see `Bonfire.Files.ServingSize.keep/4`); none are set by default
@@ -17,6 +20,9 @@ defmodule Bonfire.Files.Web.UploadIconLive do
 
   @doc "Text of the button shown when the label isn't on hover."
   prop button_label, :string, default: nil
+
+  @doc "Only a camera button on the corner of the image, all of which can be pressed, for where it is changed in place: no text over it or button beside it. The image can't be cut off by `container_class` then, as the button sticks out of it."
+  prop camera_button, :boolean, default: false
 
   @doc "Show the image but take no file: a disabled `<fieldset>` around it doesn't stop LiveView's drop handler."
   prop read_only, :boolean, default: false
@@ -35,13 +41,6 @@ defmodule Bonfire.Files.Web.UploadIconLive do
   prop bg_class, :css_class, default: ["rounded-md bg-base-100 h-full"]
   prop opts, :any, default: %{"data-id" => "preview_icon"}
 
-  defp upload_error_to_string(:too_large), do: Bonfire.Fail.get_error_msg(:file_too_large)
-
-  defp upload_error_to_string(:not_accepted),
-    do: Bonfire.Fail.get_error_msg(:file_type_not_allowed)
-
-  defp upload_error_to_string(error) when is_atom(error), do: Bonfire.Fail.get_error_msg(error)
-
   def update(assigns, socket) do
     uploader = e(assigns, :uploader, nil) || Bonfire.Files.IconUploader
 
@@ -53,7 +52,7 @@ defmodule Bonfire.Files.Web.UploadIconLive do
        uploader: uploader
      )
      |> assign(assigns)
-     |> allow_upload(:icon,
+     |> Bonfire.Files.LiveHandler.maybe_allow_upload(:icon,
        accept:
          Config.get_ext(
            :bonfire_files,

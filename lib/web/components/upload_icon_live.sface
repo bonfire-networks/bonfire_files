@@ -42,7 +42,19 @@
            ?v=#{System.system_time(:second)} --}
         </span>
     {/case}
-    <label :if={!@read_only} for={@uploads.icon.ref} class={@label_class}>
+    <label
+      :if={@camera_button and !@read_only}
+      for={@uploads.icon.ref}
+      class="group absolute inset-0 cursor-pointer rounded-[inherit] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+    >
+      <span class="absolute -bottom-2 -right-2 grid size-8 place-items-center rounded-full border-3 border-base-100 bg-base-content text-base-100">
+        <span :if={Bonfire.Files.LiveHandler.uploading?(@uploads.icon)} class="loading loading-spinner loading-xs" />
+        <#Icon :if={!Bonfire.Files.LiveHandler.uploading?(@uploads.icon)} iconify="carbon:camera" class="size-3.5" />
+      </span>
+      <span class="sr-only">{@label || l("avatar")}</span>
+      <Phoenix.Component.live_file_input upload={@uploads.icon} class="sr-only" />
+    </label>
+    <label :if={!@camera_button and !@read_only} for={@uploads.icon.ref} class={@label_class}>
       {#if @label_on_hover}
         <span>{l("Upload or drop")}</span>
         <span class="sr-only">{@label || l("avatar")}</span>
@@ -66,21 +78,21 @@
                 stroke-width="2"
                 d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
               /></svg>
-            <span>{upload_error_to_string(err)}</span>
+            <span>{Bonfire.Files.LiveHandler.upload_error_message(err)}</span>
           </div>
         {/for}
       {/if}
     </label>
   </div>
 
-  {#if !@label_on_hover and !@read_only}
-    <label for={@uploads.icon.ref} class="normal-case btn btn-sm btn-soft">
+  {#if (@camera_button or !@label_on_hover) and !@read_only}
+    <label :if={!@camera_button} for={@uploads.icon.ref} class="normal-case btn btn-sm btn-soft">
       {@button_label || l("Upload")}
       <span class="sr-only">{@label || l("avatar")}</span>
     </label>
-    {!-- beside the button, as the small image would cut it off --}
+    {!-- beside the image, which is too small to show it --}
     {#for entry <- @uploads.icon.entries}
-      <p :for={err <- upload_errors(@uploads.icon, entry)} role="alert" class="text-sm text-error">{upload_error_to_string(err)}</p>
+      <p :for={err <- upload_errors(@uploads.icon, entry)} role="alert" class="text-sm text-error">{Bonfire.Files.LiveHandler.upload_error_message(err)}</p>
     {/for}
   {/if}
 </form>
