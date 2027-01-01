@@ -7,6 +7,7 @@ defmodule Bonfire.Files.FaviconStore do
   # use Bonfire.Files.Definition # NOTE: not using entrepot to keep it simple and store files on disk for now
 
   use Bonfire.Common.Config
+  alias Bonfire.Common.Crypto
   alias Bonfire.Common.Text
   alias Bonfire.Files
   import Untangle
@@ -58,17 +59,9 @@ defmodule Bonfire.Files.FaviconStore do
   @doc """
   Signs a favicon URL, so `FaviconFetchController` (a public route) only fetches URLs the app generated itself. Deterministic, so the same link stays cacheable across page renders.
   """
-  def sign(url) when is_binary(url) do
-    :crypto.mac(:hmac, :sha256, secret_key_base(), "favicon:" <> url)
-    |> Base.url_encode64(padding: false)
-  end
+  def sign(url) when is_binary(url), do: Crypto.sign("favicon", url)
 
-  def valid_signature?(url, sig) when is_binary(url) and is_binary(sig),
-    do: Plug.Crypto.secure_compare(sign(url), sig)
-
-  def valid_signature?(_, _), do: false
-
-  defp secret_key_base, do: Bonfire.Common.Config.endpoint_module().config(:secret_key_base)
+  def valid_signature?(url, sig), do: Crypto.valid_signature?("favicon", url, sig)
 
   # SVGs are stored with their extension so they're served as `image/svg+xml` (sandboxed by the CSP on `/data/uploads/`), raster images without one
   defp cached_path(filename) do
